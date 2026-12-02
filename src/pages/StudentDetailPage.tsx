@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowRight, Pencil, Phone, Calendar, BookOpen, FileText } from 'lucide-react';
+import { ArrowRight, Pencil, Phone, Calendar, BookOpen, FileText, MessageCircle } from 'lucide-react';
 import { useStudentsStore } from '../store/studentsStore';
 import { useGoalsStore } from '../store/goalsStore';
 import { useMemorizationStore } from '../store/memorizationStore';
 import { useAuthStore } from '../store/authStore';
 import { useTeacherProfilesStore } from '../store/teacherProfilesStore';
-import { canAssignStudentTeacher, canManageStudentPii, canSeeAcademics } from '../data/teachers';
+import { canAssignStudentTeacher, canManageStudentPii, canSeeAcademics, getTeacherRole } from '../data/teachers';
+import { useAssignedStudentContacts } from '../hooks/useAssignedStudentContacts';
 import { SearchSelect } from '../components/ui/SearchSelect';
 import { Avatar } from '../components/ui/Avatar';
 import { PhoneLink } from '../components/ui/PhoneLink';
@@ -33,7 +34,13 @@ export default function StudentDetailPage() {
   const halqa = session?.halqa ?? 'hifz';
   const updateStudent = useStudentsStore((s) => s.updateStudent);
   const profiles = useTeacherProfilesStore((s) => s.profiles);
-  const canSeePii = canManageStudentPii(session?.teacherName);
+  const canManagePii = canManageStudentPii(session?.teacherName);
+  const assignedTeacher = session && getTeacherRole(session.teacherName) === 'teacher'
+    && student?.createdBy === session.teacherId ? session.teacherId : undefined;
+  const assignedContacts = useAssignedStudentContacts(assignedTeacher, student?.id);
+  const photo = canManagePii ? student?.photo : assignedContacts?.photo ?? undefined;
+  const phone = canManagePii ? student?.guardianPhone : assignedContacts?.phone;
+  const whatsApp = canManagePii ? student?.guardianWhatsApp ?? student?.guardianPhone : assignedContacts?.whatsApp ?? undefined;
   const academics = canSeeAcademics(session?.teacherName);
   const teacherName = useMemo(() => profiles.find((p) => p.id === student?.createdBy)?.name ?? 'غير محدَّد', [profiles, student]);
 
@@ -93,7 +100,7 @@ export default function StudentDetailPage() {
           <div className="flex-1 min-w-0">
             <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <Avatar photo={canSeePii ? student.photo : undefined} name={student.fullName} size={56} />
+                <Avatar photo={photo} name={student.fullName} size={56} />
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-sm font-bold text-gold-dark tabular-nums">#{student.studentNumber}</span>
@@ -114,9 +121,14 @@ export default function StudentDetailPage() {
               </div>
             </div>
             <div className="flex flex-wrap gap-x-5 gap-y-2 mt-4 text-sm text-ink-soft">
-              {canSeePii && student.guardianPhone && (
+              {phone && (
                 <span className="flex items-center gap-1.5">
-                  <Phone className="w-4 h-4" /> <PhoneLink phone={student.guardianPhone} />
+                  <Phone className="w-4 h-4" /> <PhoneLink phone={phone} />
+                </span>
+              )}
+              {whatsApp && (
+                <span className="flex items-center gap-1.5">
+                  <MessageCircle className="w-4 h-4" aria-hidden="true" /> واتساب <bdi dir="ltr">{whatsApp}</bdi>
                 </span>
               )}
               <span className="flex items-center gap-1.5">
@@ -160,7 +172,7 @@ export default function StudentDetailPage() {
       </Card>
 
       <StudentPublicLink key={student.id} studentId={student.id}
-        whatsApp={canSeePii ? student.guardianWhatsApp ?? student.guardianPhone : undefined} />
+        whatsApp={canManagePii ? whatsApp : undefined} />
 
       <Card className="p-5">
         <h3 className="font-display font-bold text-ink mb-1">أيام الحضور</h3>

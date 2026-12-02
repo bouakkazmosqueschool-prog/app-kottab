@@ -1,3 +1,6 @@
 [functions.admin-push]
 # Keep the platform JWT gate, in addition to the checks inside the function.
 verify_jwt = true
+
+[functions.assigned-student-contacts]
+verify_jwt = true

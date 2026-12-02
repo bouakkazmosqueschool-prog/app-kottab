@@ -89,6 +89,7 @@ interface StudentsState {
 let channel: RealtimeChannel | null = null;
 // درع متزامن ضدّ الاستدعاء المزدوج لـ init (مثلاً StrictMode في التطوير)
 let initStarted = false;
+let generation = 0;
 const STUDENT_WITH_WHATSAPP = '*,student_whatsapp_details(guardian_whatsapp)';
 
 async function encryptContactFields(data: Pick<Student, 'guardianPhone' | 'guardianWhatsApp' | 'photo'>) {
@@ -116,6 +117,7 @@ export const useStudentsStore = create<StudentsState>()((set) => ({
   init: async () => {
     if (initStarted) return;
     initStarted = true;
+    const currentGeneration = generation;
     set({ loading: true, error: null });
 
     // عزل التلاميذ حسب الأستاذ: كل أستاذ يرى فقط من أنشأهم، إلا الأستاذ المشرف فيرى الجميع.
@@ -130,12 +132,16 @@ export const useStudentsStore = create<StudentsState>()((set) => ({
     if (!superTeacher && teacherId) query = query.eq('created_by', teacherId);
 
     const { data, error } = await query.overrideTypes<StudentRow[], { merge: false }>();
+    if (currentGeneration !== generation) return;
     if (error) {
       initStarted = false;
       set({ loading: false, error: error.message });
       return;
     }
-    const decrypted = await Promise.all(data.map((row) => withDecryptedPii(rowToStudent(row))));
+    const decoded = data.map(rowToStudent);
+    const decrypted = canReadWhatsApp ? await Promise.all(decoded.map(withDecryptedPii))
+      : decoded.map((student) => ({ ...student, guardianPhone: undefined, guardianWhatsApp: undefined, photo: undefined }));
+    if (currentGeneration !== generation) return;
     set({ students: decrypted, loading: false, initialized: true });
 
     /** هل يخصّ هذا الطالب الأستاذ الحالي (أو أنّه المشرف)؟ */
@@ -144,6 +150,7 @@ export const useStudentsStore = create<StudentsState>()((set) => ({
     channel = supabase
       .channel('students-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, (payload) => {
+        if (currentGeneration !== generation) return;
         if (payload.eventType === 'DELETE') {
           const oldId = (payload.old as StudentRow).id;
           set((state) => ({ students: state.students.filter((s) => s.id !== oldId) }));
@@ -157,8 +164,10 @@ export const useStudentsStore = create<StudentsState>()((set) => ({
             if (!data?.[0]) return;
             row = data[0];
           }
-          const updated = await withDecryptedPii(rowToStudent(row));
-          if (useAuthStore.getState().session?.teacherId !== teacherId) return;
+          const decodedStudent = rowToStudent(row);
+          const updated = canReadWhatsApp ? await withDecryptedPii(decodedStudent)
+            : { ...decodedStudent, guardianPhone: undefined, guardianWhatsApp: undefined, photo: undefined };
+          if (currentGeneration !== generation || useAuthStore.getState().session?.teacherId !== teacherId) return;
           set((state) => {
             const exists = state.students.some((s) => s.id === updated.id);
             // تجاهل تلاميذ أستاذ آخر إن وصلت أحداثهم عبر البثّ المباشر
@@ -243,6 +252,7 @@ export const useStudentsStore = create<StudentsState>()((set) => ({
   },
 
   reset: () => {
+    generation += 1;
     if (channel) {
       supabase.removeChannel(channel);
       channel = null;

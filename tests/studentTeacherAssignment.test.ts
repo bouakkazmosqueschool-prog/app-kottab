@@ -20,6 +20,8 @@ test('PostgreSQL restricts assignment independently of the student update polici
     await db.exec(`
       create role anon;
       create role authenticated;
+      create role service_role;
+      create role qtub_clock_kiosk;
       create publication supabase_realtime;
       create schema auth;
       create schema vault;
@@ -128,10 +130,45 @@ test('PostgreSQL restricts assignment independently of the student update polici
       await assert.rejects(db.exec("update public.students set guardian_phone = null where id = 'student'"),
         { code: '42501' });
     }
+    await assert.rejects(db.exec("update public.students set photo = null where id = 'student'"), { code: '42501' });
+    await assert.rejects(db.query(
+      "insert into public.students (id, full_name, level, join_date, created_by, guardian_phone) values ('forbidden', 'Student', 'A', current_date, $1, 'enc:v1:phone')",
+      [teacher],
+    ), { code: '42501' });
+
+    await db.exec('reset role');
+    const assignedContacts = await readFile(new URL('../supabase/add-assigned-student-contacts.sql', import.meta.url), 'utf8');
+    await db.exec(assignedContacts);
+    const getAssigned = (id: string) => db.query(
+      "select * from public.get_assigned_student_contact_ciphertext($1, 'student')", [id],
+    );
+    const asRole = (role: 'authenticated' | 'service_role') => db.exec(`reset role; set request.jwt.claim.role = '${role}'; set role ${role}`);
+    await asRole('authenticated');
+    await assert.rejects(getAssigned(teacher), { code: '42501' });
+    await asRole('service_role');
+    assert.deepEqual((await getAssigned(teacher)).rows, [{
+      phone: 'enc:v1:new-phone', whatsapp: 'enc:v1:whatsapp', photo: 'enc:v1:new-photo', encryption_key: 'test-key',
+    }]);
+    for (const nonOwner of [otherTeacher, supervisor, zemmouri, admin]) {
+      assert.deepEqual((await getAssigned(nonOwner)).rows, []);
+    }
+    await asRole('authenticated');
+    await signIn(admin);
+    await assign(otherTeacher);
+    await asRole('service_role');
+    assert.deepEqual((await getAssigned(teacher)).rows, []);
+    assert.equal((await getAssigned(otherTeacher)).rows.length, 1);
+    await asRole('authenticated');
+    await signIn(admin);
+    await assign(null);
+    await asRole('service_role');
+    assert.deepEqual((await getAssigned(otherTeacher)).rows, []);
+    await asRole('authenticated');
     await signIn(admin);
     await db.exec("update public.students set guardian_whatsapp = '' where id = 'student'");
     assert.deepEqual((await readWhatsApp()).rows, []);
     await db.exec("set role anon; set request.jwt.claim.role = 'anon'");
+    await assert.rejects(getAssigned(teacher), { code: '42501' });
     await assert.rejects(readWhatsApp(), { code: '42501' });
     assert.deepEqual((await assign(otherTeacher)).rows, []);
   } finally {
