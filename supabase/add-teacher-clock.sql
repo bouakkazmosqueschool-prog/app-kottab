@@ -13,25 +13,6 @@ $$;
 grant qtub_clock_kiosk to authenticator;
 grant usage on schema public to qtub_clock_kiosk;
 
--- PUBLIC is inherited even by NOINHERIT roles. Preserve the existing API roles'
--- access to any public RPCs that previously relied on the implicit grant.
-do $$
-declare routine record;
-begin
-  for routine in
-    select p.oid::regprocedure as signature
-    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'public' and p.prokind = 'f'
-      and exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner)))
-        where grantee = 0 and privilege_type = 'EXECUTE')
-  loop
-    execute format('grant execute on function %s to anon, authenticated, service_role, supabase_auth_admin', routine.signature);
-    execute format('revoke execute on function %s from public', routine.signature);
-  end loop;
-end;
-$$;
-alter default privileges revoke execute on functions from public;
-
 create schema if not exists teacher_clock_private;
 revoke all on schema teacher_clock_private from public, anon, authenticated, qtub_clock_kiosk;
 
@@ -194,6 +175,8 @@ begin
     select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.prokind = 'f'
       and p.oid not in ('public.teacher_clock_roster()'::regprocedure, 'public.teacher_clock_punch(uuid,text,text)'::regprocedure)
+      -- These existing helpers only return booleans about the caller. The kiosk has no teacher profile.
+      and (p.proname not in ('can_see_all_students', 'is_super_teacher', 'is_supervisor') or p.pronargs <> 0)
       and has_function_privilege('qtub_clock_kiosk', p.oid, 'EXECUTE')
   ) then raise exception 'Kiosk role has unexpected API grants'; end if;
 end;

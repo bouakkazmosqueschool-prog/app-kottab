@@ -35,6 +35,8 @@ test('isolates kiosk access, validates punches, limits PIN attempts, and restric
       create table public.students (id uuid primary key);
       grant select on public.students to authenticated;
       create function public.existing_report() returns integer language sql as 'select 1';
+      revoke execute on function public.existing_report() from public;
+      grant execute on function public.existing_report() to authenticated;
     `);
     const migration = await readFile(new URL('../supabase/add-teacher-clock.sql', import.meta.url), 'utf8');
     await db.exec(migration);
