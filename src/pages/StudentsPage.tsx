@@ -1,12 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Search, Pencil, Trash2, Phone, ChevronLeft } from 'lucide-react';
+import { Plus, Search, Pencil, Trash2, Phone, ChevronLeft, MessageCircle } from 'lucide-react';
 import { useStudentsStore } from '../store/studentsStore';
 import { useGoalsStore } from '../store/goalsStore';
 import { useAuthStore } from '../store/authStore';
 import { useTeacherProfilesStore } from '../store/teacherProfilesStore';
-import { canSeeAcademics, canSeeAllStudents, canManageStudentPii } from '../data/teachers';
+import { canSeeAcademics, canSeeAllStudents, canManageStudentPii, getTeacherRole } from '../data/teachers';
 import { useStudentScope } from '../hooks/useStudentScope';
+import { useAssignedStudentContacts } from '../hooks/useAssignedStudentContacts';
 import { computeGoalStats } from '../lib/goalCalculations';
 import { HALQA_LABELS } from '../lib/constants';
 import { formatShortDate } from '../lib/dates';
@@ -22,6 +23,47 @@ import type { Student } from '../types';
 
 type FilterMode = 'active' | 'inactive' | 'all';
 
+function StudentCardHeader({ student, teacherId, canManageContacts, children }: {
+  student: Student;
+  teacherId?: string;
+  canManageContacts: boolean;
+  children: ReactNode;
+}) {
+  const anchor = useRef<HTMLDivElement>(null);
+  const [nearViewport, setNearViewport] = useState(false);
+  useEffect(() => {
+    if (!teacherId || !anchor.current) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => setNearViewport(entry.isIntersecting), {
+      rootMargin: '100px',
+    });
+    observer.observe(anchor.current);
+    return () => observer.disconnect();
+  }, [teacherId]);
+  const contacts = useAssignedStudentContacts(nearViewport ? teacherId : undefined, student.id);
+  const photo = canManageContacts ? student.photo : contacts?.photo ?? undefined;
+  const phone = canManageContacts ? student.guardianPhone : contacts?.phone;
+  const whatsapp = contacts?.whatsApp;
+  return <>
+    <div ref={anchor} className="flex items-start justify-between gap-2">
+      <Avatar photo={photo} name={student.fullName} size={40} className="mt-0.5" />
+      {children}
+    </div>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-soft">
+      {phone && <span className="flex items-center gap-1">
+        <Phone className="size-3.5" aria-hidden="true" /> <PhoneLink phone={phone} />
+      </span>}
+      {whatsapp && <span className="flex items-center gap-1">
+        <MessageCircle className="size-3.5" aria-hidden="true" /> واتساب <bdi dir="ltr">{whatsapp}</bdi>
+      </span>}
+      <span>منذ {formatShortDate(student.joinDate)}</span>
+    </div>
+  </>;
+}
+
 export default function StudentsPage() {
   const students = useStudentsStore((s) => s.students);
   const removeStudent = useStudentsStore((s) => s.removeStudent);
@@ -35,8 +77,8 @@ export default function StudentsPage() {
   const teacherNameById = useMemo(() => new Map(profiles.map((p) => [p.id, p.name])), [profiles]);
   const showTeacher = canSeeAllStudents(session?.teacherName);
   const { scopeActive, studentIds } = useStudentScope();
-  // الصورة ورقم الهاتف: المدير العام فقط
   const canSeePii = canManageStudentPii(session?.teacherName);
+  const teacherId = session && getTeacherRole(session.teacherName) === 'teacher' ? session.teacherId : undefined;
   const goals = useMemo(() => allGoals.filter((g) => g.type === halqa), [allGoals, halqa]);
 
   const [search, setSearch] = useState('');
@@ -128,9 +170,9 @@ export default function StudentsPage() {
             const stats = computeGoalStats(goals.filter((g) => g.studentId === student.id));
             return (
               <Card key={student.id} className="p-4 flex flex-col gap-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                  <Avatar photo={canSeePii ? student.photo : undefined} name={student.fullName} size={40} className="mt-0.5" />
+                <StudentCardHeader student={student} canManageContacts={canSeePii}
+                  teacherId={student.createdBy === teacherId ? teacherId : undefined}>
+                  <div className="flex-1 min-w-0">
                   {academics || canSeePii ? (
                     <Link to={`/students/${student.id}`} className="min-w-0 group flex items-start gap-2">
                       <span className="text-xs font-bold text-gold-dark tabular-nums shrink-0 mt-0.5">#{student.studentNumber}</span>
@@ -162,16 +204,7 @@ export default function StudentsPage() {
                       <span className="text-[10px] font-semibold bg-teal/12 text-teal px-2 py-0.5 rounded-full">معفى</span>
                     )}
                   </div>
-                </div>
-
-                <div className="flex items-center gap-3 text-xs text-ink-soft">
-                  {canSeePii && student.guardianPhone && (
-                    <span className="flex items-center gap-1">
-                      <Phone className="w-3.5 h-3.5" /> <PhoneLink phone={student.guardianPhone} />
-                    </span>
-                  )}
-                  <span>منذ {formatShortDate(student.joinDate)}</span>
-                </div>
+                </StudentCardHeader>
 
                 {showTeacher && (
                   <p className="text-xs">
