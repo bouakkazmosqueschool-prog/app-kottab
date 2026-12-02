@@ -17,24 +17,26 @@ test('selects Casablanca calendar months, including leap days and year boundarie
   assert.deepEqual(clockMonthDays('2026-13'), []);
 });
 
-test('sums daily RPC durations exactly, counts incomplete punches, and omits empty details', () => {
+test('returns one summary per teacher with punch counts and exact daily RPC durations', () => {
   const arrived = { ...empty, arrived_at: '2026-12-01T08:00:00+01:00' };
   const teachers = summarizeClockMonth([
-    { day: '2026-12-01', rows: [{ ...arrived, departed_at: '2026-12-01T16:00:41+01:00', worked_seconds: 28841 }] },
-    { day: '2026-12-02', rows: [{
+    { ...arrived, departed_at: '2026-12-01T16:00:41+01:00', worked_seconds: 28841 },
+    {
       ...arrived, arrived_at: '2026-12-02T08:00:00+01:00',
       break_started_at: '2026-12-02T12:00:00+01:00', break_ended_at: '2026-12-02T13:00:00+01:00',
       departed_at: '2026-12-02T16:00:22+01:00', worked_seconds: 25222,
-    }] },
-    { day: '2026-12-03', rows: [{ ...arrived, arrived_at: '2026-12-03T08:00:00+01:00' }] },
-    { day: '2026-12-04', rows: [empty, { ...empty, teacher_id: 'second', name: 'أستاذ آخر' }] },
+    },
+    { ...arrived, arrived_at: '2026-12-03T08:00:00+01:00' },
+    empty,
+    { ...empty, teacher_id: 'second', name: 'أستاذ آخر' },
   ]);
   const first = teachers.find((teacher) => teacher.id === 'first');
-  assert.deepEqual(first?.days.map(({ day }) => day), ['2026-12-01', '2026-12-02', '2026-12-03']);
+  assert.equal(teachers.length, 2);
+  assert.equal(first?.days, 3);
   assert.equal(first?.incomplete, 1);
   assert.equal(first?.seconds, 54063);
   assert.deepEqual(teachers.find((teacher) => teacher.id === 'second'), {
-    id: 'second', name: 'أستاذ آخر', days: [], incomplete: 0, seconds: null,
+    id: 'second', name: 'أستاذ آخر', days: 0, incomplete: 0, seconds: null,
   });
   assert.deepEqual(summarizeClockMonth([]), []);
 });

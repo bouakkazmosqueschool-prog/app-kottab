@@ -31,13 +31,13 @@ function ReportTable({ labels, children }: { labels: string[]; children: ReactNo
   );
 }
 
-function PunchCells({ row, exact = false }: { row: ClockRow; exact?: boolean }) {
+function PunchCells({ row }: { row: ClockRow }) {
   return <>
     {[row.arrived_at, row.break_started_at, row.break_ended_at, row.departed_at].map((value, index) =>
       <td key={index} className="px-3 py-2 tabular-nums print:px-1">{clockTime(value)}</td>)}
     <td className="px-3 py-2 print:px-1">
-      {row.worked_seconds !== null ? duration(row.worked_seconds, exact)
-        : (exact || row.arrived_at) ? <span className="font-semibold text-clay">غير مكتمل</span> : 'لا تسجيل'}
+      {row.worked_seconds !== null ? duration(row.worked_seconds)
+        : row.arrived_at ? <span className="font-semibold text-clay">غير مكتمل</span> : 'لا تسجيل'}
     </td>
   </>;
 }
@@ -59,7 +59,7 @@ function MonthlyReport() {
     const controller = new AbortController();
     const load = async () => {
       const days = clockMonthDays(request.month);
-      const reports: { day: string; rows: ClockRow[] }[] = [];
+      const rows: ClockRow[] = [];
       try {
         // Reuse the authorized daily report with bounded concurrency.
         for (let start = 0; start < days.length && !controller.signal.aborted; start += 5) {
@@ -67,11 +67,11 @@ function MonthlyReport() {
             const { data, error } = await supabase.rpc('teacher_clock_report', { p_day: day })
               .abortSignal(controller.signal);
             if (error) throw error;
-            return { day, rows: data ?? [] };
+            return data ?? [];
           }));
-          reports.push(...batch);
+          rows.push(...batch.flat());
         }
-        if (!controller.signal.aborted) setResult({ request, teachers: summarizeClockMonth(reports) });
+        if (!controller.signal.aborted) setResult({ request, teachers: summarizeClockMonth(rows) });
       } catch {
         if (!controller.signal.aborted) setResult({ request, teachers: null });
       }
@@ -106,25 +106,16 @@ function MonthlyReport() {
     {current?.teachers === null && <p role="alert" className="text-sm text-clay">تعذّر تحميل التقرير الشهري. حاول مرة أخرى.</p>}
     {teachers && <div dir="rtl" className="flex flex-col gap-5">
       <h3 className="text-lg font-bold text-ink">التقرير الشهري لحضور الأساتذة · {reportTitle}</h3>
-      {!teachers.some((teacher) => teacher.days.length) &&
+      {!teachers.some((teacher) => teacher.days) &&
         <p role="status" className="text-sm text-ink-soft">لا توجد تسجيلات حضور لهذا الشهر.</p>}
       {teachers.length > 0 && <ReportTable labels={['الأستاذ', 'أيام التسجيل', 'أيام غير مكتملة', 'إجمالي مدة العمل']}>
         {teachers.map((teacher) => <tr key={teacher.id} className="print:break-inside-avoid">
           <th scope="row" className="px-3 py-2 text-start print:px-1">{teacher.name}</th>
-          <td className="px-3 py-2 print:px-1">{teacher.days.length}</td>
+          <td className="px-3 py-2 print:px-1">{teacher.days}</td>
           <td className="px-3 py-2 print:px-1">{teacher.incomplete}</td>
           <td className="px-3 py-2 print:px-1">{teacher.seconds === null ? '—' : duration(teacher.seconds, true)}</td>
         </tr>)}
       </ReportTable>}
-      {teachers.filter((teacher) => teacher.days.length).map((teacher) => <section key={teacher.id} className="space-y-2">
-        <h4 className="font-bold print:break-after-avoid">{teacher.name}</h4>
-        <ReportTable labels={['التاريخ', ...punchHeaders]}>
-          {teacher.days.map(({ day, row }) => <tr key={day} className="print:break-inside-avoid">
-            <th scope="row" className="px-3 py-2 text-start print:px-1"><bdi>{day}</bdi></th>
-            <PunchCells row={row} exact />
-          </tr>)}
-        </ReportTable>
-      </section>)}
     </div>}
   </>;
 }
