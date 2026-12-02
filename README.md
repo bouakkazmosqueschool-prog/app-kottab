@@ -51,6 +51,15 @@ Exécuter `supabase/add-student-teacher-assignment.sql` dans le SQL Editor du pr
 
 Appliquer `supabase/add-student-whatsapp.sql` après `supabase/add-pii-encryption.sql`, puis déployer le frontend correspondant. La migration vérifie le chiffrement des coordonnées existantes sans réécrire de fiche. Le directeur et Zemmouri peuvent gérer le téléphone, la photo et le numéro WhatsApp. Sans numéro distinct, le partage WhatsApp utilise le téléphone du parent.
 
+### Pointage des professeurs
+
+1. Appliquer `supabase/add-teacher-clock.sql` dans Supabase. La migration crée le rôle PostgreSQL `qtub_clock_kiosk`, sans héritage des droits métier. Elle vérifie que ce rôle n’a accès à aucune table ni à aucun autre RPC du schéma public. Les fonctions publiques ajoutées ensuite doivent accorder explicitement leurs droits aux rôles qui en ont besoin.
+2. Fournir `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` et `QTUB_CLOCK_PASSWORD` (au moins douze caractères) dans l’environnement d’un poste d’administration, puis exécuter `node supabase/provision-teacher-clock.mjs`. Ne réutiliser ni le mot de passe de la maquette ni celui d’un professeur. Ce script crée le compte Supabase dédié sans profil enseignant.
+3. Pour enregistrer ou renouveler des codes personnels, retirer `QTUB_CLOCK_PASSWORD` de l’environnement et exécuter `node supabase/provision-teacher-clock.mjs <fichier-prive>`. Le fichier est un tableau JSON d’objets `{"email":"…","pin":"…"}`. Les codes sont des chaînes distinctes de six à douze chiffres. Garder ce fichier hors du dépôt, puis le supprimer du poste après provisionnement. Ne pas exposer les codes, le mot de passe ni la clé d’administration dans les journaux.
+4. Avant d’ouvrir la borne, vérifier que le JWT émis pour le compte dédié porte le rôle `qtub_clock_kiosk`. Tester que la liste des professeurs est accessible et que les tables et RPC métier refusent ce JWT, en tenant compte des schémas exposés configurés sur le projet.
+
+Les pointages utilisent l’heure du serveur et le jour d’Afrique/Casablanca. Un départ sans pause est permis. Une pause commencée doit être terminée avant le départ. Le rapport journalier est en lecture seule pour Abdelhak Fadli et Mohamed Zemmouri.
+
 Après le schéma principal, exécuter `supabase/add-public-student-access.sql` dans le SQL Editor de Supabase, puis déployer l'application. Ce script attribue un UUID public distinct à chaque élève existant et aux futurs élèves.
 
 Chaque fiche élève affiche le lien `/public-student/<uuid>` avec copie et régénération. La régénération remplace le jeton en base : l'ancien lien ne permet plus de charger les données. La page parent est accessible sans compte, en lecture seule (objectifs, mémorisation, présences et paiements). Les téléphones, photos, notes internes et identifiants de comptes sont exclus. Toute personne possédant ce lien peut consulter cette page.

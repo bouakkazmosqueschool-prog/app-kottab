@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Award, BookOpen, Repeat, PenLine, LogIn } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import type { Halqa } from '../types';
@@ -7,6 +7,7 @@ import { HALQA_LABELS } from '../lib/constants';
 import { getAvailableHalqas, TEACHER_ACCOUNTS } from '../data/teachers';
 import { Card, Button } from '../components/ui/Primitives';
 import { FormField, TextInput, Select } from '../components/ui/Field';
+import { CLOCK_ACCOUNT, CLOCK_PATH } from '../lib/teacherClock';
 
 const HALQA_OPTIONS: { halqa: Halqa; icon: typeof BookOpen; description: string }[] = [
   { halqa: 'hifz', icon: BookOpen, description: 'متابعة حفظ الآيات الجديدة' },
@@ -26,6 +27,7 @@ export default function LoginPage() {
   const pendingTeacher = useAuthStore((s) => s.pendingTeacher);
   const loading = useAuthStore((s) => s.loading);
   const authError = useAuthStore((s) => s.error);
+  const kioskSession = useAuthStore((s) => s.kioskSession);
 
   const [name, setName] = useState(TEACHER_ACCOUNTS[0]?.name ?? '');
   const [password, setPassword] = useState('');
@@ -44,6 +46,8 @@ export default function LoginPage() {
     chooseHalqa(halqa);
     navigate(destination, { replace: true });
   }
+
+  if (kioskSession) return <Navigate to={CLOCK_PATH} replace />;
 
   return (
     <div className="min-h-screen bg-cream flex items-center justify-center p-4">
@@ -65,6 +69,7 @@ export default function LoginPage() {
                       {t.name}
                     </option>
                   ))}
+                  <option value={CLOCK_ACCOUNT.name}>{CLOCK_ACCOUNT.name}</option>
                 </Select>
               </FormField>
               <FormField label="كلمة المرور" required error={authError ?? undefined}>

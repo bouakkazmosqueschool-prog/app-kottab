@@ -12,9 +12,11 @@ import { useAttendanceStore } from './attendanceStore';
 import { useUiFilterStore } from './uiFilterStore';
 import { resetPiiKey } from '../lib/pii';
 import { disableAdminPush } from '../lib/adminPush';
+import { CLOCK_ACCOUNT } from '../lib/teacherClock';
 
 interface AuthState {
   session: AuthSession | null;
+  kioskSession: boolean;
   pendingTeacher: { id: string; name: string } | null;
   loading: boolean;
   error: string | null;
@@ -29,13 +31,15 @@ export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
       session: null,
+      kioskSession: false,
       pendingTeacher: null,
       loading: false,
       error: null,
 
       login: async (name, password) => {
         set({ loading: true, error: null });
-        const account = TEACHER_ACCOUNTS.find((t) => t.name === name.trim());
+        const kiosk = name.trim() === CLOCK_ACCOUNT.name;
+        const account = kiosk ? CLOCK_ACCOUNT : TEACHER_ACCOUNTS.find((t) => t.name === name.trim());
         if (!account) {
           set({ loading: false, error: 'اسم الأستاذ غير معروف' });
           return false;
@@ -55,17 +59,28 @@ export const useAuthStore = create<AuthState>()(
             set({ loading: false, error: 'تعذّر تسجيل الدخول لسبب غير معروف' });
             return false;
           }
+          if (kiosk) {
+            const { error: kioskError } = await supabase.rpc('teacher_clock_roster');
+            if (kioskError) {
+              await supabase.auth.signOut({ scope: 'local' });
+              set({ session: null, kioskSession: false, pendingTeacher: null, loading: false, error: 'تعذّر فتح حساب تسجيل الحضور.' });
+              return false;
+            }
+            set({ session: null, kioskSession: true, pendingTeacher: null, loading: false, error: null });
+            return true;
+          }
           // المشرف المالي لا يتابع حلقة، لذا ندخله مباشرة دون اختيار حلقة.
           if (getTeacherRole(account.name) === 'supervisor') {
             set({
               session: { teacherId: data.user.id, teacherName: account.name, halqa: 'hifz', role: 'supervisor' },
               pendingTeacher: null,
+              kioskSession: false,
               loading: false,
               error: null,
             });
             return true;
           }
-          set({ pendingTeacher: { id: data.user.id, name: account.name }, loading: false, error: null });
+          set({ kioskSession: false, pendingTeacher: { id: data.user.id, name: account.name }, loading: false, error: null });
           return true;
         } catch (e) {
           set({ loading: false, error: `تعذّر الاتصال بالخادم. تحقق من الاتصال بالإنترنت. (${(e as Error).message})` });
@@ -94,8 +109,8 @@ export const useAuthStore = create<AuthState>()(
         if (get().session?.role === 'super_admin') {
           try { await disableAdminPush(); } catch { /* Local subscription is removed even offline. */ }
         }
-        await supabase.auth.signOut();
-        set({ session: null, pendingTeacher: null });
+        await supabase.auth.signOut(get().kioskSession ? { scope: 'local' } : undefined);
+        set({ session: null, kioskSession: false, pendingTeacher: null });
         // تفريغ بيانات الأستاذ السابق حتى يُعاد تحميلها مفلترةً للأستاذ التالي على نفس المتصفح
         useStudentsStore.getState().reset();
         useGoalsStore.getState().reset();

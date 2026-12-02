@@ -17,6 +17,9 @@ import PaymentsReportPage from './pages/PaymentsReportPage';
 import UnassignedStudentsPage from './pages/UnassignedStudentsPage';
 import AttendancePage from './pages/AttendancePage';
 import AppearancePage from './pages/AppearancePage';
+import TeacherClockPage from './pages/TeacherClockPage';
+import TeacherClockReportPage from './pages/TeacherClockReportPage';
+import { CLOCK_PATH } from './lib/teacherClock';
 import { applyAppearance } from './lib/appearance';
 
 export default function App() {
@@ -31,6 +34,7 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="login" element={<LoginPage />} />
+        <Route path={CLOCK_PATH} element={<TeacherClockPage />} />
         <Route path="public-student/:token" element={<PublicStudentPage />} />
         <Route element={<RequireAuth />}>
           <Route element={<AppLayout />}>
@@ -45,6 +49,7 @@ export default function App() {
             {/* التلاميذ بلا أستاذ + الإسناد: المدير العام والمشرف المالي */}
             <Route element={<RoleRoute allow={['super_admin', 'supervisor']} />}>
               <Route path="unassigned-students" element={<UnassignedStudentsPage />} />
+              <Route path="teacher-attendance" element={<TeacherClockReportPage />} />
             </Route>
             {/* الأهداف/الإنجاز/التقارير: الأستاذ والمدير العام فقط (لا المشرف المالي) */}
             <Route element={<RoleRoute allow={['teacher', 'super_admin']} />}>
