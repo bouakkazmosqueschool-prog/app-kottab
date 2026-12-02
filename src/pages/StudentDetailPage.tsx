@@ -14,6 +14,7 @@ import { PhoneLink } from '../components/ui/PhoneLink';
 import { getSurahById } from '../data/surahs';
 import { computeGoal, computeGoalStats } from '../lib/goalCalculations';
 import { formatShortDate, WEEKDAYS_AR } from '../lib/dates';
+import { distinctWhatsAppNumber } from '../lib/whatsApp';
 import { WORKING_DAYS, FRIDAY, effectiveAttendanceDays } from '../lib/attendance';
 import { formatAmountWithUnit, HALQA_LABELS } from '../lib/constants';
 import { Card, Button, Chip } from '../components/ui/Primitives';
@@ -41,6 +42,7 @@ export default function StudentDetailPage() {
   const photo = canManagePii ? student?.photo : assignedContacts?.photo ?? undefined;
   const phone = canManagePii ? student?.guardianPhone : assignedContacts?.phone;
   const whatsApp = canManagePii ? student?.guardianWhatsApp ?? student?.guardianPhone : assignedContacts?.whatsApp ?? undefined;
+  const displayedWhatsApp = distinctWhatsAppNumber(phone, whatsApp);
   const academics = canSeeAcademics(session?.teacherName);
   const teacherName = useMemo(() => profiles.find((p) => p.id === student?.createdBy)?.name ?? 'غير محدَّد', [profiles, student]);
 
@@ -126,9 +128,9 @@ export default function StudentDetailPage() {
                   <Phone className="w-4 h-4" /> <PhoneLink phone={phone} />
                 </span>
               )}
-              {whatsApp && (
+              {displayedWhatsApp && (
                 <span className="flex items-center gap-1.5">
-                  <MessageCircle className="w-4 h-4" aria-hidden="true" /> واتساب <bdi dir="ltr">{whatsApp}</bdi>
+                  <MessageCircle className="w-4 h-4" aria-hidden="true" /> واتساب <bdi dir="ltr">{displayedWhatsApp}</bdi>
                 </span>
               )}
               <span className="flex items-center gap-1.5">

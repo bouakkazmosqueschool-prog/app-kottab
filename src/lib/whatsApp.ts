@@ -1,12 +1,24 @@
-export function whatsAppNumber(input?: string): string | undefined {
-  const compact = input?.trim()
+function compactNumber(input?: string) {
+  return input?.trim()
     .replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) % 16))
     .replace(/[\s().-]/g, '');
+}
+
+export function whatsAppNumber(input?: string): string | undefined {
+  const compact = compactNumber(input);
   if (!compact) return;
   if (/^0[567]\d{8}$/.test(compact)) return `212${compact.slice(1)}`;
   const international = compact.replace(/^(?:\+|00)/, '');
   if (international.startsWith('212')) return /^212[567]\d{8}$/.test(international) ? international : undefined;
   if (international !== compact && /^[1-9]\d{7,14}$/.test(international)) return international;
+}
+
+export function distinctWhatsAppNumber(phone?: string | null, whatsApp?: string | null): string | undefined {
+  const number = whatsApp?.trim();
+  if (!number) return;
+  if (!phone?.trim()) return number;
+  const comparable = (value: string) => whatsAppNumber(value) ?? compactNumber(value);
+  if (comparable(phone) !== comparable(number)) return number;
 }
 
 export function parentWhatsAppLink(number: string | undefined, publicUrl: string): string | undefined {
