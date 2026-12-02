@@ -25,7 +25,7 @@ test('isolates kiosk access, validates punches, limits PIN attempts, and restric
         'select current_setting(''test.role'', true)';
       insert into auth.users values
         ('${kiosk}', 'attendance-kiosk@kottab.local', 'qtub_clock_kiosk'),
-        ('${teacher}', 'teacher@example.test', 'authenticated'),
+        ('${teacher}', 'teacher@kottab.local', 'authenticated'),
         ('${director}', 'abdelhaq.fadli@kottab.local', 'authenticated'),
         ('${supervisor}', 'ahmed.zemmouri@kottab.local', 'authenticated');
       create table public.teacher_profiles (id uuid primary key references auth.users, name text, role text);
@@ -41,21 +41,29 @@ test('isolates kiosk access, validates punches, limits PIN attempts, and restric
     const migration = await readFile(new URL('../supabase/add-teacher-clock.sql', import.meta.url), 'utf8');
     await db.exec(migration);
     await db.exec(migration);
+    await db.exec(await readFile(new URL('../supabase/teacher-clock-four-digit-pins.sql', import.meta.url), 'utf8'));
     const signIn = async (id: string, role: string) => {
       await db.exec('reset role');
       await db.query("select set_config('test.uid', $1, false), set_config('test.role', $2, false)", [id, role]);
       await db.exec(`set role ${role}`);
     };
     await signIn(director, 'service_role');
-    await db.query("select public.teacher_clock_set_pin('teacher@example.test', $1)", ['479286']);
-    await db.query("select public.teacher_clock_set_pin('abdelhaq.fadli@kottab.local', $1)", ['586437']);
+    await assert.rejects(db.query("select public.teacher_clock_set_pin('teacher@kottab.local', $1)", ['479286']), { code: '22023' });
+    const pins = JSON.stringify([{ teacher_id: teacher, pin: '0792' }, { teacher_id: director, pin: '5864' }]);
+    const seed = () => db.query('select public.teacher_clock_seed_pins($1::jsonb) as inserted', [pins]);
+    await assert.rejects(db.query('select public.teacher_clock_seed_pins($1::jsonb)', [
+      JSON.stringify([{ teacher_id: teacher, pin: '0792' }, { teacher_id: director, pin: '0792' }]),
+    ]), { code: '22023' });
+    assert.deepEqual((await seed()).rows, [{ inserted: 2 }]);
+    await assert.rejects(seed(), { code: '23505' });
     await signIn(kiosk, 'qtub_clock_kiosk');
     assert.equal((await db.query('select * from public.teacher_clock_roster()')).rows.length, 2);
     await assert.rejects(db.query('select * from public.students'), { code: '42501' });
     await assert.rejects(db.query('select public.existing_report()'), { code: '42501' });
     await assert.rejects(db.query('select * from teacher_clock_private.pins'), { code: '42501' });
     await assert.rejects(db.query('select * from public.teacher_clock_report(current_date)'), { code: '42501' });
-    const punch = async (id: string, action: string, pin = '479286') => (await db.query<{
+    await assert.rejects(seed(), { code: '42501' });
+    const punch = async (id: string, action: string, pin = '0792') => (await db.query<{
       result: { error?: string; recorded_at?: string };
     }>('select public.teacher_clock_punch($1, $2, $3) as result', [id, pin, action])).rows[0].result;
 
@@ -68,9 +76,9 @@ test('isolates kiosk access, validates punches, limits PIN attempts, and restric
     assert.ok((await punch(teacher, 'break_end')).recorded_at);
     assert.ok((await punch(teacher, 'depart')).recorded_at);
     assert.equal((await punch(teacher, 'depart')).error, 'transition');
-    assert.ok((await punch(director, 'arrive', '586437')).recorded_at);
-    assert.ok((await punch(director, 'depart', '586437')).recorded_at);
-    for (let index = 0; index < 5; index++) assert.equal((await punch(teacher, 'arrive', '100001')).error, 'invalid');
+    assert.ok((await punch(director, 'arrive', '5864')).recorded_at);
+    assert.ok((await punch(director, 'depart', '5864')).recorded_at);
+    for (let index = 0; index < 5; index++) assert.equal((await punch(teacher, 'arrive', '1001')).error, 'invalid');
     assert.equal((await punch(teacher, 'arrive')).error, 'limited');
 
     const report = "select * from public.teacher_clock_report((now() at time zone 'Africa/Casablanca')::date)";

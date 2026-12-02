@@ -12,10 +12,10 @@ if (QTUB_CLOCK_PASSWORD && QTUB_CLOCK_PASSWORD.length < 12) {
 
 const pins = pinsPath ? JSON.parse(await readFile(pinsPath, 'utf8')) : [];
 if (!Array.isArray(pins) || pins.some((entry) => typeof entry?.email !== 'string'
-  || typeof entry.pin !== 'string' || !/^[0-9]{6,12}$/.test(entry.pin))
+  || typeof entry.pin !== 'string' || !/^[0-9]{4}$/.test(entry.pin))
   || new Set(pins.map(({ email }) => email.toLowerCase())).size !== pins.length
   || new Set(pins.map(({ pin }) => pin)).size !== pins.length) {
-  throw new Error('The PIN file must contain distinct teacher emails and distinct PIN strings of 6–12 digits.');
+  throw new Error('The PIN file must contain distinct teacher emails and distinct four-digit PIN strings.');
 }
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {

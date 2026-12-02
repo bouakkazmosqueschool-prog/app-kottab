@@ -40,7 +40,7 @@ export default function TeacherClockPage() {
   }, [attempt, kioskSession]);
 
   async function punch(action: ClockAction) {
-    if (busy || !teacherId || !/^[0-9]{6,12}$/.test(pin)) return;
+    if (busy || !teacherId || !/^[0-9]{4}$/.test(pin)) return;
     setBusy(true);
     setError('');
     setFeedback('');
@@ -66,7 +66,7 @@ export default function TeacherClockPage() {
 
   if (!kioskSession) return <Navigate to={session ? '/dashboard' : '/login'} replace />;
 
-  const valid = !!teacherId && /^[0-9]{6,12}$/.test(pin);
+  const valid = !!teacherId && /^[0-9]{4}$/.test(pin);
   return (
     <main dir="rtl" className="min-h-screen bg-cream px-4 py-8">
       <div className="mx-auto flex max-w-lg flex-col gap-5">
@@ -89,7 +89,7 @@ export default function TeacherClockPage() {
           </FormField>
           <FormField label="الرمز الشخصي للأستاذ" htmlFor="clock-pin" required>
             <TextInput id="clock-pin" type="password" autoComplete="off" inputMode="numeric" dir="ltr"
-              value={pin} maxLength={12} disabled={busy || !teacherId}
+              value={pin} maxLength={4} disabled={busy || !teacherId}
               onChange={(event) => setPin(normalizeClockPin(event.target.value).replace(/[^0-9]/g, ''))} />
           </FormField>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
