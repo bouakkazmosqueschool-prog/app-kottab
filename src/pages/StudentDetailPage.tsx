@@ -12,11 +12,11 @@ import { SearchSelect } from '../components/ui/SearchSelect';
 import { Avatar } from '../components/ui/Avatar';
 import { PhoneLink } from '../components/ui/PhoneLink';
 import { getSurahById } from '../data/surahs';
-import { computeGoal, computeGoalStats } from '../lib/goalCalculations';
+import { achievementEntry, computeGoal, computeGoalStats } from '../lib/goalCalculations';
 import { formatShortDate, WEEKDAYS_AR } from '../lib/dates';
 import { displayWhatsAppNumber } from '../lib/whatsApp';
 import { WORKING_DAYS, FRIDAY, effectiveAttendanceDays } from '../lib/attendance';
-import { formatAmountWithUnit, HALQA_LABELS } from '../lib/constants';
+import { formatAchievementEntry, formatAmountWithUnit, HALQA_LABELS } from '../lib/constants';
 import { Card, Button, Chip } from '../components/ui/Primitives';
 import { RadialProgress } from '../components/ui/StatCard';
 import { GoalStatusBadge, GoalTypeBadge } from '../components/ui/Badge';
@@ -227,7 +227,7 @@ export default function StudentDetailPage() {
                     <p className="text-sm font-medium text-ink">{g.periodLabel}</p>
                     <p className="text-xs text-ink-soft">
                       المطلوب: {formatAmountWithUnit(g.targetAmount, g.unit)}
-                      {g.achievedAmount !== null && ` — المنجز: ${formatAmountWithUnit(g.achievedAmount, g.unit)}`}
+                      {g.achievedAmount !== null && ` — المنجز: ${formatAchievementEntry(achievementEntry(g))}`}
                       {percentage !== null && ` (${percentage}%)`}
                     </p>
                   </div>
