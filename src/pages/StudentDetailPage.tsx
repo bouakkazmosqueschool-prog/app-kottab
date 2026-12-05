@@ -184,7 +184,7 @@ export default function StudentDetailPage() {
       </Card>
 
       <StudentPublicLink key={student.id} studentId={student.id}
-        whatsApp={canManagePii ? whatsApp : undefined} />
+        whatsApp={whatsApp} />
       {contactScope && contactEditor === contactScope && editableContacts && (
         <AssignedStudentContactsModal key={contactScope} studentId={student.id}
           initialPhone={editableContacts.phone} initialWhatsApp={editableContacts.whatsAppOverride ?? null}

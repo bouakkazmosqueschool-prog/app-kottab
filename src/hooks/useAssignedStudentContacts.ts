@@ -16,7 +16,7 @@ export function useAssignedStudentContacts(teacherId?: string, studentId?: strin
     let expiry: number | undefined;
 
     async function refresh() {
-      if (!active || !authenticated || pending || document.hidden || !document.hasFocus()) return;
+      if (!active || !authenticated || pending || document.hidden) return;
       const request = new AbortController();
       pending = request;
       try {
@@ -43,7 +43,7 @@ export function useAssignedStudentContacts(teacherId?: string, studentId?: strin
     }
 
     function onVisibilityChange() {
-      if (document.hidden || !document.hasFocus()) clear();
+      if (document.hidden) clear();
       else void refresh();
     }
 
@@ -51,8 +51,6 @@ export function useAssignedStudentContacts(teacherId?: string, studentId?: strin
       authenticated = session?.user.id === teacherId;
       if (!authenticated) clear();
     });
-    window.addEventListener('focus', onVisibilityChange);
-    window.addEventListener('blur', clear);
     document.addEventListener('visibilitychange', onVisibilityChange);
     const timer = window.setInterval(() => void refresh(), 10_000);
     void refresh();
@@ -62,8 +60,6 @@ export function useAssignedStudentContacts(teacherId?: string, studentId?: strin
       window.clearTimeout(expiry);
       subscription.unsubscribe();
       window.clearInterval(timer);
-      window.removeEventListener('focus', onVisibilityChange);
-      window.removeEventListener('blur', clear);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       setResult(undefined);
     };
