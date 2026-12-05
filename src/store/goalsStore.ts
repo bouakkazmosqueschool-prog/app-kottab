@@ -13,6 +13,7 @@ type GoalRow = {
   unit: Goal['unit'];
   target_amount: number;
   achieved_amount: number | null;
+  achieved_unit?: Goal['achievedUnit'];
   period_type: Goal['periodType'];
   period_label: string;
   start_date: string;
@@ -33,6 +34,7 @@ function rowToGoal(row: GoalRow): Goal {
     unit: row.unit,
     targetAmount: row.target_amount,
     achievedAmount: row.achieved_amount,
+    achievedUnit: row.achieved_unit ?? null,
     periodType: row.period_type,
     periodLabel: row.period_label,
     startDate: row.start_date,
@@ -60,7 +62,7 @@ interface GoalsState {
   init: () => Promise<void>;
   addGoal: (data: NewGoal) => Promise<void>;
   /** successMessage: رسالة النجاح (مثلاً "تم تسجيل الإنجاز" عند إدخال المنجز، أو "تم تحديث الهدف") */
-  updateGoal: (id: string, patch: Partial<Omit<Goal, 'id' | 'studentId' | 'createdAt'>>, successMessage?: string) => Promise<void>;
+  updateGoal: (id: string, patch: Partial<Omit<Goal, 'id' | 'studentId' | 'createdAt'>>, successMessage?: string) => Promise<boolean>;
   removeGoal: (id: string) => Promise<void>;
   /** يُفرّغ الحالة ويُلغي الاشتراك المباشر — يُستدعى عند تسجيل الخروج */
   reset: () => void;
@@ -128,6 +130,7 @@ export const useGoalsStore = create<GoalsState>()((set) => ({
       unit: data.unit,
       target_amount: data.targetAmount,
       achieved_amount: data.achievedAmount,
+      ...(data.achievedUnit !== undefined ? { achieved_unit: data.achievedUnit } : {}),
       period_type: data.periodType,
       period_label: data.periodLabel,
       start_date: data.startDate,
@@ -149,11 +152,13 @@ export const useGoalsStore = create<GoalsState>()((set) => ({
   },
 
   updateGoal: async (id, patch, successMessage = 'تم تحديث الهدف') => {
+    const teacherId = useAuthStore.getState().session?.teacherId;
     const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (patch.type !== undefined) row.type = patch.type;
     if (patch.unit !== undefined) row.unit = patch.unit;
     if (patch.targetAmount !== undefined) row.target_amount = patch.targetAmount;
     if (patch.achievedAmount !== undefined) row.achieved_amount = patch.achievedAmount;
+    if (patch.achievedUnit !== undefined) row.achieved_unit = patch.achievedUnit;
     if (patch.periodType !== undefined) row.period_type = patch.periodType;
     if (patch.periodLabel !== undefined) row.period_label = patch.periodLabel;
     if (patch.startDate !== undefined) row.start_date = patch.startDate;
@@ -161,13 +166,19 @@ export const useGoalsStore = create<GoalsState>()((set) => ({
     if (patch.teacherName !== undefined) row.teacher_name = patch.teacherName ?? null;
     if (patch.rangeDescription !== undefined) row.range_description = patch.rangeDescription ?? null;
     if (patch.notes !== undefined) row.notes = patch.notes ?? null;
-    const { error } = await supabase.from('goals').update(row).eq('id', id);
+    const { data, error } = await supabase.from('goals').update(row).eq('id', id).select('*').single();
+    if (teacherId !== useAuthStore.getState().session?.teacherId) return false;
     if (error) {
       set({ error: error.message });
       toast.error('تعذّر حفظ التغييرات');
-    } else {
-      toast.success(successMessage);
+      return false;
     }
+    const updated = rowToGoal(data as GoalRow);
+    set((state) => ({
+      goals: state.goals.map((goal) => goal.id === id && goal.updatedAt <= updated.updatedAt ? updated : goal),
+    }));
+    toast.success(successMessage);
+    return true;
   },
 
   removeGoal: async (id) => {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Goal, GoalUnit } from '../../types';
 import { useGoalsStore } from '../../store/goalsStore';
 import { useAuthStore } from '../../store/authStore';
-import { canConvertGoalUnit, computeGoal, convertGoalAmount } from '../../lib/goalCalculations';
+import { achievementEntry, canConvertGoalUnit, computeGoal, convertGoalAmount } from '../../lib/goalCalculations';
 import { formatAmountWithUnit, GOAL_TYPE_LABELS, GOAL_UNIT_LABELS, UNITS_FOR_TYPE } from '../../lib/constants';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Primitives';
@@ -23,11 +23,13 @@ export function AchievementFormModal({
   const [amount, setAmount] = useState('');
   const [unit, setUnit] = useState<GoalUnit | null>(null);
   const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!goal) return;
-    setAmount(goal.achievedAmount !== null ? String(goal.achievedAmount) : '');
-    setUnit(goal.unit);
+    const entry = achievementEntry(goal);
+    setAmount(entry.amount);
+    setUnit(entry.unit);
     setNotes(goal.notes ?? '');
   }, [goal]);
 
@@ -39,33 +41,39 @@ export function AchievementFormModal({
   const invalidAmount = amount !== '' && numeric === null;
   const preview = computeGoal({ targetAmount: goal.targetAmount, achievedAmount: numeric });
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!goal || invalidAmount) return;
-    updateGoal(
-      goal.id,
-      {
-        achievedAmount: numeric,
-        notes: notes.trim() || undefined,
-        teacherName: session?.teacherName ?? goal.teacherName,
-      },
-      'تم تسجيل الإنجاز بنجاح',
-    );
-    onClose();
+    if (!goal || invalidAmount || saving) return;
+    setSaving(true);
+    try {
+      const saved = await updateGoal(
+        goal.id,
+        {
+          achievedAmount: numeric,
+          achievedUnit: numeric === null ? null : selectedUnit,
+          notes: notes.trim() || undefined,
+          teacherName: session?.teacherName ?? goal.teacherName,
+        },
+        'تم تسجيل الإنجاز بنجاح',
+      );
+      if (saved) onClose();
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
     <Modal
       open={!!goal}
-      onClose={onClose}
+      onClose={() => { if (!saving) onClose(); }}
       title="تسجيل الإنجاز"
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
             إلغاء
           </Button>
-          <Button type="submit" form="achievement-form" disabled={invalidAmount}>
-            تسجيل الإنجاز
+          <Button type="submit" form="achievement-form" disabled={invalidAmount || saving}>
+            {saving ? 'جارٍ الحفظ…' : 'تسجيل الإنجاز'}
           </Button>
         </>
       }

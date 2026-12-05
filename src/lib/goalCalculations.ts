@@ -14,6 +14,15 @@ export function convertGoalAmount(amount: number, from: GoalUnit, to: GoalUnit):
   return Number.isFinite(converted) ? converted : null;
 }
 
+export function achievementEntry({ unit, achievedUnit, achievedAmount }: Pick<Goal, 'unit' | 'achievedUnit' | 'achievedAmount'>) {
+  if (achievedAmount === null) return { unit, amount: '' };
+  if (achievedUnit) {
+    const converted = convertGoalAmount(achievedAmount, unit, achievedUnit);
+    if (converted !== null) return { unit: achievedUnit, amount: String(converted) };
+  }
+  return { unit, amount: String(achievedAmount) };
+}
+
 /**
  * يحسب حالة الإنجاز تلقائياً بمقارنة المطلوب بالمنجز.
  * - achievedAmount === null      → لم يُسجَّل بعد (الفترة مازالت جارية)

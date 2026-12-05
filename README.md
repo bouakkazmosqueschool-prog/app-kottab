@@ -31,6 +31,8 @@ Après connexion, l'enseignant choisit sa **حلقة** pour la session (حفظ /
 
 La liste des élèves elle-même n'est **pas** cloisonnée par حلقة : tous les enseignants voient le même annuaire d'élèves, seuls leurs objectifs/résultats sont filtrés.
 
+Pour retrouver l’unité choisie à la réouverture de `تسجيل الإنجاز`, appliquer `supabase/add-goal-achievement-unit.sql` avant de publier le frontend correspondant. Les anciennes saisies gardent l’unité de leur objectif jusqu’à leur prochain enregistrement.
+
 ## Base de données : Supabase (PostgreSQL)
 
 L'application utilise désormais **Supabase** comme source de vérité (plus de localStorage pour les données métier — seul le mode sombre reste local à chaque navigateur). Synchronisation temps réel entre appareils via Supabase Realtime.

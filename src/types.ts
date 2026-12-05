@@ -101,6 +101,8 @@ export interface Goal {
   targetAmount: number;
   /** null tant que l'enseignant n'a pas encore saisi le réalisé */
   achievedAmount: number | null;
+  /** Unité choisie dans الإنجاز. La quantité enregistrée reste exprimée dans l’unité de l’objectif. */
+  achievedUnit?: GoalUnit | null;
   periodType: PeriodType;
   periodLabel: string;
   startDate: string; // ISO yyyy-mm-dd
