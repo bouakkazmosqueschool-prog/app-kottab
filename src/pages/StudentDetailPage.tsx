@@ -22,6 +22,7 @@ import { RadialProgress } from '../components/ui/StatCard';
 import { GoalStatusBadge, GoalTypeBadge } from '../components/ui/Badge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { StudentFormModal } from '../components/students/StudentFormModal';
+import { AssignedStudentContactsModal } from '../components/students/AssignedStudentContactsModal';
 import { StudentBulletinModal } from '../components/students/StudentBulletinModal';
 import { StudentPublicLink } from '../components/students/StudentPublicLink';
 
@@ -38,7 +39,8 @@ export default function StudentDetailPage() {
   const canManagePii = canManageStudentPii(session?.teacherName);
   const assignedTeacher = session && getTeacherRole(session.teacherName) === 'teacher'
     && student?.createdBy === session.teacherId ? session.teacherId : undefined;
-  const assignedContacts = useAssignedStudentContacts(assignedTeacher, student?.id);
+  const [contactRevision, setContactRevision] = useState(0);
+  const assignedContacts = useAssignedStudentContacts(assignedTeacher, student?.id, contactRevision);
   const photo = canManagePii ? student?.photo : assignedContacts?.photo ?? undefined;
   const phone = canManagePii ? student?.guardianPhone : assignedContacts?.phone;
   const whatsApp = canManagePii ? student?.guardianWhatsApp ?? student?.guardianPhone : assignedContacts?.whatsApp ?? undefined;
@@ -59,6 +61,7 @@ export default function StudentDetailPage() {
   const goals = useMemo(() => allGoals.filter((g) => g.studentId === id && g.type === halqa), [allGoals, id, halqa]);
   const records = useMemo(() => allRecords.filter((r) => r.studentId === id), [allRecords, id]);
   const [editOpen, setEditOpen] = useState(false);
+  const [contactEditor, setContactEditor] = useState<string>();
   const [bulletinOpen, setBulletinOpen] = useState(false);
 
   const stats = useMemo(() => computeGoalStats(goals), [goals]);
@@ -85,6 +88,9 @@ export default function StudentDetailPage() {
       </div>
     );
   }
+
+  const editableContacts = assignedContacts?.whatsAppOverride !== undefined ? assignedContacts : undefined;
+  const contactScope = assignedTeacher ? `${assignedTeacher}:${student.id}` : undefined;
 
   return (
     <div className="flex flex-col gap-6">
@@ -120,6 +126,10 @@ export default function StudentDetailPage() {
                 <Button variant="secondary" size="sm" icon={<Pencil className="w-3.5 h-3.5" />} onClick={() => setEditOpen(true)}>
                   تعديل
                 </Button>
+                {contactScope && editableContacts && (
+                  <Button variant="secondary" size="sm" icon={<Phone className="w-3.5 h-3.5" />}
+                    onClick={() => setContactEditor(contactScope)}>تعديل أرقام التواصل</Button>
+                )}
               </div>
             </div>
             <div className="flex flex-wrap gap-x-5 gap-y-2 mt-4 text-sm text-ink-soft">
@@ -175,6 +185,15 @@ export default function StudentDetailPage() {
 
       <StudentPublicLink key={student.id} studentId={student.id}
         whatsApp={canManagePii ? whatsApp : undefined} />
+      {contactScope && contactEditor === contactScope && editableContacts && (
+        <AssignedStudentContactsModal key={contactScope} studentId={student.id}
+          initialPhone={editableContacts.phone} initialWhatsApp={editableContacts.whatsAppOverride ?? null}
+          onClose={() => setContactEditor(undefined)}
+          onSaved={() => {
+            setContactEditor(undefined);
+            setContactRevision((revision) => revision + 1);
+          }} />
+      )}
 
       <Card className="p-5">
         <h3 className="font-display font-bold text-ink mb-1">أيام الحضور</h3>

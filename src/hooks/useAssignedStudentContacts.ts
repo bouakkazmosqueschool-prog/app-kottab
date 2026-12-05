@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { useAuthStore } from '../store/authStore';
 
-type Contacts = { phone: string | null; whatsApp: string | null; photo: string | null };
+type Contacts = { phone: string | null; whatsApp: string | null; whatsAppOverride?: string | null; photo: string | null };
 
-export function useAssignedStudentContacts(teacherId?: string, studentId?: string) {
+export function useAssignedStudentContacts(teacherId?: string, studentId?: string, revision = 0) {
   const [result, setResult] = useState<{ teacherId: string; studentId: string; contacts: Contacts }>();
 
   useEffect(() => {
@@ -67,7 +67,7 @@ export function useAssignedStudentContacts(teacherId?: string, studentId?: strin
       document.removeEventListener('visibilitychange', onVisibilityChange);
       setResult(undefined);
     };
-  }, [studentId, teacherId]);
+  }, [studentId, teacherId, revision]);
 
   return studentId && teacherId && result?.studentId === studentId && result.teacherId === teacherId
     ? result.contacts : undefined;

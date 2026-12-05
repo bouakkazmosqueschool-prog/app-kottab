@@ -53,6 +53,8 @@ Appliquer `supabase/add-student-whatsapp.sql` après `supabase/add-pii-encryptio
 
 Pour la lecture des coordonnées par le professeur affecté, appliquer `supabase/add-assigned-student-contacts.sql` après la migration WhatsApp, puis déployer uniquement la fonction Edge `assigned-student-contacts` avant le frontend. La fonction valide le jeton de l’utilisateur et déchiffre les champs autorisés côté serveur avec la clé existante du Vault.
 
+Pour permettre au professeur affecté de corriger les numéros, appliquer ensuite `supabase/allow-assigned-student-contact-edits.sql`, redéployer `assigned-student-contacts`, puis publier le frontend. La migration installe les fonctions sans réécrire les fiches. La fonction Edge chiffre les numéros et la RPC vérifie l’affectation au moment de l’écriture. La photo reste consultable par le professeur.
+
 ### Pointage des professeurs
 
 1. Appliquer `supabase/add-teacher-clock.sql`, puis `supabase/teacher-clock-four-digit-pins.sql` dans Supabase. La seconde migration requiert un registre de codes vide afin de préserver les codes existants. Le rôle `qtub_clock_kiosk` n’hérite d’aucun droit métier et ne peut accéder directement aux tables. Les trois fonctions historiques qui renvoient uniquement le rôle du demandeur renvoient faux pour la borne. Réexécuter la vérification des droits lors de toute migration qui ajoute une fonction au schéma public.
