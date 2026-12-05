@@ -70,6 +70,8 @@ Après le schéma principal, exécuter `supabase/add-public-student-access.sql` 
 
 Chaque fiche élève affiche le lien `/public-student/<uuid>` avec copie et régénération. La régénération remplace le jeton en base : l'ancien lien ne permet plus de charger les données. La page parent est accessible sans compte, en lecture seule (objectifs, mémorisation, présences et paiements). Les téléphones, photos, notes internes et identifiants de comptes sont exclus. Toute personne possédant ce lien peut consulter cette page.
 
+Pour publier une remarque destinée au parent, appliquer `supabase/add-student-parent-notice.sql` avant le frontend. Un professeur peut publier sur les fiches qui lui sont affectées. Le directeur et le superviseur peuvent publier sur toutes les fiches. Le lien parent affiche la remarque publiée pour l’élève associé à son jeton.
+
 Les jetons restent dans une table sans accès direct pour `anon` ou `authenticated`. Une fonction réservée aux utilisateurs connectés vérifie le propriétaire de l'élève ou le rôle de gestion avant de lire ou régénérer son lien. L'accès anonyme passe uniquement par une fonction recherchant le jeton exact ; les règles RLS des tables métier restent inchangées.
 
 ### Notifications mobiles du directeur

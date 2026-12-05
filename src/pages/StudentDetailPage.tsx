@@ -6,7 +6,7 @@ import { useGoalsStore } from '../store/goalsStore';
 import { useMemorizationStore } from '../store/memorizationStore';
 import { useAuthStore } from '../store/authStore';
 import { useTeacherProfilesStore } from '../store/teacherProfilesStore';
-import { canAssignStudentTeacher, canManageStudentPii, canSeeAcademics, getTeacherRole } from '../data/teachers';
+import { canAssignStudentTeacher, canManageStudentPii, canSeeAcademics, canSeeAllStudents, getTeacherRole } from '../data/teachers';
 import { useAssignedStudentContacts } from '../hooks/useAssignedStudentContacts';
 import { SearchSelect } from '../components/ui/SearchSelect';
 import { Avatar } from '../components/ui/Avatar';
@@ -25,6 +25,7 @@ import { StudentFormModal } from '../components/students/StudentFormModal';
 import { AssignedStudentContactsModal } from '../components/students/AssignedStudentContactsModal';
 import { StudentBulletinModal } from '../components/students/StudentBulletinModal';
 import { StudentPublicLink } from '../components/students/StudentPublicLink';
+import { ParentNoticeEditor } from '../components/students/ParentNotice';
 
 export default function StudentDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -185,6 +186,9 @@ export default function StudentDetailPage() {
 
       <StudentPublicLink key={student.id} studentId={student.id}
         whatsApp={whatsApp} />
+      {session && (assignedTeacher || canSeeAllStudents(session.teacherName)) && (
+        <ParentNoticeEditor key={`${session.teacherId}:${student.id}`} studentId={student.id} />
+      )}
       {contactScope && contactEditor === contactScope && editableContacts && (
         <AssignedStudentContactsModal key={contactScope} studentId={student.id}
           initialPhone={editableContacts.phone} initialWhatsApp={editableContacts.whatsAppOverride ?? null}

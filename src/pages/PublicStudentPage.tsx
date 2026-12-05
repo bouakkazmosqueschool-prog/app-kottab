@@ -9,6 +9,7 @@ import { computeGoal } from '../lib/goalCalculations';
 import { formatShortDate, currentMonthPeriod, datesOfMonth, formatMonthPeriod, parseISODate } from '../lib/dates';
 import { formatAmountWithUnit } from '../lib/constants';
 import { PublicPaymentCalendar } from '../components/students/PublicPaymentCalendar';
+import { ParentNoticeBanner, type ParentNotice } from '../components/students/ParentNotice';
 
 interface PublicStudent {
   fullName: string;
@@ -16,11 +17,14 @@ interface PublicStudent {
   goals: Pick<Goal, 'id' | 'type' | 'unit' | 'targetAmount' | 'achievedAmount' | 'periodLabel' | 'startDate' | 'endDate' | 'rangeDescription'>[];
   attendance: Pick<Attendance, 'date' | 'status'>[];
   payments: Pick<Payment, 'period' | 'amount' | 'paidAt'>[];
+  parentNotice?: ParentNotice | null;
+  parentNoticeUnavailable?: boolean;
 }
 
 export default function PublicStudentPage() {
   const { token } = useParams();
-  const [student, setStudent] = useState<PublicStudent | null>(null);
+  const [loaded, setLoaded] = useState<{ token: string; student: PublicStudent } | null>(null);
+  const student = loaded && loaded.token === token ? loaded.student : null;
   const [state, setState] = useState<'loading' | 'ready' | 'invalid' | 'error'>('loading');
   const [refresh, setRefresh] = useState(0);
   const [month, setMonth] = useState(currentMonthPeriod);
@@ -29,20 +33,34 @@ export default function PublicStudentPage() {
 
   useEffect(() => {
     let active = true;
-    setStudent(null);
+    let request = 0;
+    setLoaded(null);
     setState('loading');
     async function load() {
+      const current = ++request;
       if (!token || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(token)) {
         if (active) setState('invalid');
         return;
       }
       try {
-        const { data, error } = await supabase.rpc('get_public_student', { p_token: token });
-        if (!active) return;
+        const [studentResult, noticeResult] = await Promise.all([
+          supabase.rpc('get_public_student', { p_token: token }),
+          Promise.resolve(supabase.rpc('get_public_student_parent_notice', { p_token: token }))
+            .catch(() => ({ data: null, error: true })),
+        ]);
+        const { data, error } = studentResult;
+        if (!active || current !== request) return;
         if (error) { setState('error'); return; }
-        setStudent(data as PublicStudent | null);
+        setLoaded(data ? {
+          token,
+          student: {
+            ...(data as PublicStudent),
+            parentNotice: noticeResult.error ? null : noticeResult.data as ParentNotice | null,
+            parentNoticeUnavailable: !!noticeResult.error,
+          },
+        } : null);
         setState(data ? 'ready' : 'invalid');
-      } catch { if (active) setState('error'); }
+      } catch { if (active && current === request) setState('error'); }
     }
     void load();
     // Recheck on focus so a revoked link cannot keep fetching fresh data.
@@ -63,6 +81,8 @@ export default function PublicStudentPage() {
       {state === 'error' && <Card className="p-6 flex flex-col gap-3"><p>تعذّر تحميل البيانات. يرجى المحاولة مجدداً.</p><Button onClick={() => setRefresh((n) => n + 1)}>إعادة المحاولة</Button></Card>}
       {state === 'ready' && student && <>
         <section className="text-center py-5"><p className="carnet-muted mb-2">متابعة وليّ الأمر</p><h1 className="font-display text-3xl font-bold mb-2">{student.fullName}</h1><p>الأستاذ: {student.teacherName?.trim() || 'غير محدَّد'}</p></section>
+        {student.parentNotice && <ParentNoticeBanner notice={student.parentNotice} />}
+        {student.parentNoticeUnavailable && <p className="carnet-muted text-sm" role="status">تعذّر تحميل رسالة وليّ الأمر.</p>}
         <section className="carnet-panel"><h2>الأهداف والإنجاز</h2>
           {!student.goals.length && <p>لا توجد أهداف بعد.</p>}
           {student.goals.map((goal) => <div key={goal.id} className="py-3 border-t border-line flex flex-wrap gap-3 items-center">
