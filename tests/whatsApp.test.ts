@@ -46,15 +46,15 @@ test('shows editable Moroccan numbers in local format and round-trips the same d
   assert.equal(localWhatsAppNumber(''), '');
 });
 
-test('prepares a published notice and the current tracking link for the parent', () => {
+test('places the student name before the published notice and tracking link', () => {
   const tracking = 'https://example.test/public-student/new-token';
-  const notice = 'يرجى التواصل معنا.\nالسؤال: هل الموعد مناسب؟ & #';
+  const notice = { studentName: '  يحيى  المثال ', message: 'يرجى التواصل معنا.\nالسؤال: هل الموعد مناسب؟ & #' };
   const href = parentWhatsAppLink('07 00 00 00 00', tracking, notice);
   assert.ok(href);
   const url = new URL(href);
   assert.equal(url.pathname, '/212700000000');
   assert.equal(url.searchParams.get('text'),
-    `السلام عليكم،\n\nرسالة من الكُتّاب:\n${notice}\n\nيمكنكم متابعة تقدّم التلميذ عبر هذا الرابط: ${tracking}`);
+    `السلام عليكم،\n\nالطالب: يحيى المثال\n\nرسالة من الكُتّاب:\n${notice.message}\n\nيمكنكم متابعة تقدّم التلميذ عبر هذا الرابط: ${tracking}`);
   assert.equal(parentWhatsAppLink(undefined, tracking, notice), undefined);
   assert.equal(parentWhatsAppLink('0700000000', '', notice), undefined);
 });

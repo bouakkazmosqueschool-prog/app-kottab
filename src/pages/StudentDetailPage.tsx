@@ -183,7 +183,7 @@ export default function StudentDetailPage() {
         </div>
       </Card>
 
-      <StudentPublicLink key={`${session?.teacherId}:${student.id}`} studentId={student.id}
+      <StudentPublicLink key={`${session?.teacherId}:${student.id}`} studentId={student.id} studentName={student.fullName}
         whatsApp={whatsApp} canEditNotice={!!session && (!!assignedTeacher || canSeeAllStudents(session.teacherName))} />
       {contactScope && contactEditor === contactScope && editableContacts && (
         <AssignedStudentContactsModal key={contactScope} studentId={student.id}

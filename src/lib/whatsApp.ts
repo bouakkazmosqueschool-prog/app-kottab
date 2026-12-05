@@ -27,13 +27,18 @@ export function localWhatsAppNumber(value: string): string {
   return international && /^212[67]\d{8}$/.test(international) ? `0${international.slice(3)}` : value;
 }
 
-export function parentWhatsAppLink(number: string | undefined, publicUrl: string, notice?: string): string | undefined {
+export function parentWhatsAppLink(
+  number: string | undefined,
+  publicUrl: string,
+  notice?: { message: string; studentName: string },
+): string | undefined {
   const recipient = whatsAppNumber(number);
   if (!recipient || !publicUrl) return;
   const tracking = `يمكنكم متابعة تقدّم التلميذ عبر هذا الرابط: ${publicUrl}`;
-  const remark = notice?.trim();
+  const remark = notice?.message.trim();
+  const name = notice?.studentName.trim().replace(/\s+/g, ' ');
   const message = remark
-    ? `السلام عليكم،\n\nرسالة من الكُتّاب:\n${remark}\n\n${tracking}`
+    ? ['السلام عليكم،', name && `الطالب: ${name}`, `رسالة من الكُتّاب:\n${remark}`, tracking].filter(Boolean).join('\n\n')
     : `السلام عليكم، ${tracking}`;
   return `https://wa.me/${recipient}?text=${encodeURIComponent(message)}`;
 }

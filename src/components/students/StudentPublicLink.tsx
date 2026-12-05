@@ -6,8 +6,9 @@ import { Modal } from '../ui/Modal';
 import { parentWhatsAppLink } from '../../lib/whatsApp';
 import { ParentNoticeEditor } from './ParentNotice';
 
-export function StudentPublicLink({ studentId, whatsApp, canEditNotice }: {
+export function StudentPublicLink({ studentId, studentName, whatsApp, canEditNotice }: {
   studentId: string;
+  studentName: string;
   whatsApp?: string;
   canEditNotice: boolean;
 }) {
@@ -107,7 +108,8 @@ export function StudentPublicLink({ studentId, whatsApp, canEditNotice }: {
     </div>
   </Card>
     {canEditNotice && (
-      <ParentNoticeEditor studentId={studentId} whatsApp={whatsApp} publicUrl={busy || confirm ? '' : url} />
+      <ParentNoticeEditor studentId={studentId} studentName={studentName} whatsApp={whatsApp}
+        publicUrl={busy || confirm ? '' : url} />
     )}
     <Modal open={confirm} onClose={() => { if (!busy) setConfirm(false); }} title="تجديد رابط المتابعة؟" size="sm"
       footer={<>

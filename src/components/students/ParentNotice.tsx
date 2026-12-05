@@ -29,8 +29,9 @@ export function ParentNoticeBanner({ notice }: { notice: ParentNotice }) {
   );
 }
 
-export function ParentNoticeEditor({ studentId, publicUrl, whatsApp }: {
+export function ParentNoticeEditor({ studentId, studentName, publicUrl, whatsApp }: {
   studentId: string;
+  studentName: string;
   publicUrl: string;
   whatsApp?: string;
 }) {
@@ -87,7 +88,7 @@ export function ParentNoticeEditor({ studentId, publicUrl, whatsApp }: {
     if (trimmed && trimmed.length <= MAX_LENGTH) void save({ message: trimmed, priority });
   }
 
-  const shareUrl = notice && !saving ? parentWhatsAppLink(whatsApp, publicUrl, notice.message) : undefined;
+  const shareUrl = notice && !saving ? parentWhatsAppLink(whatsApp, publicUrl, { message: notice.message, studentName }) : undefined;
 
   return (
     <Card className="p-4 sm:p-5">
