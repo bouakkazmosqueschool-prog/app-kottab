@@ -12,7 +12,7 @@ import { Button } from '../ui/Primitives';
 import { FormField, TextInput, Select, DateInput, Textarea } from '../ui/Field';
 import { Avatar } from '../ui/Avatar';
 import { fileToThumbnail } from '../../lib/image';
-import { whatsAppNumber } from '../../lib/whatsApp';
+import { localWhatsAppNumber, whatsAppNumber } from '../../lib/whatsApp';
 
 interface Props {
   open: boolean;
@@ -65,7 +65,7 @@ export function StudentFormModal({ open, onClose, student }: Props) {
         fullName: student.fullName,
         level: student.level,
         guardianPhone: student.guardianPhone ?? '',
-        guardianWhatsApp: student.guardianWhatsApp ?? null,
+        guardianWhatsApp: student.guardianWhatsApp ? localWhatsAppNumber(student.guardianWhatsApp) : null,
         joinDate: student.joinDate,
         notes: student.notes ?? '',
         active: student.active,
@@ -246,7 +246,7 @@ export function StudentFormModal({ open, onClose, student }: Props) {
         {canManagePii && (
           <FormField label="رقم واتساب وليّ الأمر" error={whatsAppError}>
             <TextInput type="tel" inputMode="tel" dir="ltr"
-              value={form.guardianWhatsApp ?? form.guardianPhone}
+              value={form.guardianWhatsApp ?? localWhatsAppNumber(form.guardianPhone)}
               onChange={(event) => {
                 setForm((current) => ({ ...current, guardianWhatsApp: event.target.value }));
                 setWhatsAppError('');

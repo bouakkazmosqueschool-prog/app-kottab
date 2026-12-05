@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { displayWhatsAppNumber, parentWhatsAppLink, whatsAppNumber } from '../src/lib/whatsApp.ts';
+import { displayWhatsAppNumber, localWhatsAppNumber, parentWhatsAppLink, whatsAppNumber } from '../src/lib/whatsApp.ts';
 
 test('formats Moroccan and international WhatsApp destinations', () => {
   for (const input of ['06 00 00 00 00', '+212 600-000-000', '00212600000000', '٠٦٠٠٠٠٠٠٠٠']) {
@@ -35,4 +35,13 @@ test('opens the intended recipient with the parent link in an Arabic draft', () 
   assert.equal(url.searchParams.get('text'), `السلام عليكم، يمكنكم متابعة تقدّم التلميذ عبر هذا الرابط: ${publicUrl}`);
   assert.equal(parentWhatsAppLink(undefined, publicUrl), undefined);
   assert.equal(parentWhatsAppLink('0700000000', ''), undefined);
+});
+
+test('shows editable Moroccan numbers in local format and round-trips the same destination', () => {
+  for (const [saved, editable] of [['+212600000000', '0600000000'], ['+212700000000', '0700000000']]) {
+    assert.equal(localWhatsAppNumber(saved), editable);
+    assert.equal(whatsAppNumber(editable), whatsAppNumber(saved));
+  }
+  assert.equal(localWhatsAppNumber('+33600000000'), '+33600000000');
+  assert.equal(localWhatsAppNumber(''), '');
 });

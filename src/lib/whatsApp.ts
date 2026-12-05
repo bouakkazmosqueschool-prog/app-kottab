@@ -19,9 +19,12 @@ export function displayWhatsAppNumber(phone?: string | null, whatsApp?: string |
   const international = whatsAppNumber(number);
   if (phone?.trim()
     && (whatsAppNumber(phone) ?? compactNumber(phone)) === (international ?? compactNumber(number))) return;
-  return international && /^212[67]\d{8}$/.test(international)
-    ? `0${international.slice(3)}`
-    : number;
+  return localWhatsAppNumber(number);
+}
+
+export function localWhatsAppNumber(value: string): string {
+  const international = whatsAppNumber(value);
+  return international && /^212[67]\d{8}$/.test(international) ? `0${international.slice(3)}` : value;
 }
 
 export function parentWhatsAppLink(number: string | undefined, publicUrl: string): string | undefined {

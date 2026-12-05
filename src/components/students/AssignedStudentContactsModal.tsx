@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { supabase } from '../../lib/supabaseClient';
-import { whatsAppNumber } from '../../lib/whatsApp';
+import { localWhatsAppNumber, whatsAppNumber } from '../../lib/whatsApp';
 import { Button } from '../ui/Primitives';
 import { FormField, TextInput } from '../ui/Field';
 import { Modal } from '../ui/Modal';
@@ -14,7 +14,10 @@ export function AssignedStudentContactsModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [original] = useState({ phone: initialPhone ?? '', whatsApp: initialWhatsApp });
+  const [original] = useState({
+    phone: initialPhone ?? '',
+    whatsApp: initialWhatsApp === null ? null : localWhatsAppNumber(initialWhatsApp),
+  });
   const [phone, setPhone] = useState(original.phone);
   const [override, setOverride] = useState(original.whatsApp);
   const [saving, setSaving] = useState(false);
@@ -63,7 +66,7 @@ export function AssignedStudentContactsModal({
         </FormField>
         <FormField label="رقم واتساب" htmlFor="assigned-contact-whatsapp" hint="اتركه فارغًا لاستخدام رقم الهاتف.">
           <TextInput id="assigned-contact-whatsapp" dir="ltr" type="tel" maxLength={48}
-            value={override ?? phone} disabled={saving} onChange={(event) => setOverride(event.target.value)} />
+            value={override ?? localWhatsAppNumber(phone)} disabled={saving} onChange={(event) => setOverride(event.target.value)} />
         </FormField>
         {error && <p role="alert" className="text-sm text-clay">{error}</p>}
         <div className="flex justify-end gap-2">
