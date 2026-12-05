@@ -11,7 +11,7 @@ import { useAssignedStudentContacts } from '../hooks/useAssignedStudentContacts'
 import { computeGoalStats } from '../lib/goalCalculations';
 import { HALQA_LABELS } from '../lib/constants';
 import { formatShortDate } from '../lib/dates';
-import { distinctWhatsAppNumber } from '../lib/whatsApp';
+import { displayWhatsAppNumber } from '../lib/whatsApp';
 import { SectionHeader, Card, Chip } from '../components/ui/Primitives';
 import { Select, TextInput } from '../components/ui/Field';
 import { IconButton, Button } from '../components/ui/Primitives';
@@ -47,7 +47,7 @@ function StudentCardHeader({ student, teacherId, canManageContacts, children }: 
   const contacts = useAssignedStudentContacts(nearViewport ? teacherId : undefined, student.id);
   const photo = canManageContacts ? student.photo : contacts?.photo ?? undefined;
   const phone = canManageContacts ? student.guardianPhone : contacts?.phone;
-  const whatsapp = distinctWhatsAppNumber(phone, canManageContacts ? student.guardianWhatsApp : contacts?.whatsApp);
+  const whatsapp = displayWhatsAppNumber(phone, canManageContacts ? student.guardianWhatsApp : contacts?.whatsApp);
   return <>
     <div ref={anchor} className="flex items-start justify-between gap-2">
       <Avatar photo={photo} name={student.fullName} size={40} className="mt-0.5" />

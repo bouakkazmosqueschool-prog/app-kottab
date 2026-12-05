@@ -13,12 +13,15 @@ export function whatsAppNumber(input?: string): string | undefined {
   if (international !== compact && /^[1-9]\d{7,14}$/.test(international)) return international;
 }
 
-export function distinctWhatsAppNumber(phone?: string | null, whatsApp?: string | null): string | undefined {
+export function displayWhatsAppNumber(phone?: string | null, whatsApp?: string | null): string | undefined {
   const number = whatsApp?.trim();
   if (!number) return;
-  if (!phone?.trim()) return number;
-  const comparable = (value: string) => whatsAppNumber(value) ?? compactNumber(value);
-  if (comparable(phone) !== comparable(number)) return number;
+  const international = whatsAppNumber(number);
+  if (phone?.trim()
+    && (whatsAppNumber(phone) ?? compactNumber(phone)) === (international ?? compactNumber(number))) return;
+  return international && /^212[67]\d{8}$/.test(international)
+    ? `0${international.slice(3)}`
+    : number;
 }
 
 export function parentWhatsAppLink(number: string | undefined, publicUrl: string): string | undefined {

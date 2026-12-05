@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { distinctWhatsAppNumber, parentWhatsAppLink, whatsAppNumber } from '../src/lib/whatsApp.ts';
+import { displayWhatsAppNumber, parentWhatsAppLink, whatsAppNumber } from '../src/lib/whatsApp.ts';
 
 test('formats Moroccan and international WhatsApp destinations', () => {
   for (const input of ['06 00 00 00 00', '+212 600-000-000', '00212600000000', '٠٦٠٠٠٠٠٠٠٠']) {
@@ -12,14 +12,16 @@ test('formats Moroccan and international WhatsApp destinations', () => {
 });
 
 test('shows a WhatsApp number only when it adds a distinct contact', () => {
-  assert.equal(distinctWhatsAppNumber('06 00 00 00 00', null), undefined);
-  assert.equal(distinctWhatsAppNumber('06 00 00 00 00', '  '), undefined);
-  assert.equal(distinctWhatsAppNumber('06 00 00 00 00', '06 00 00 00 00'), undefined);
-  assert.equal(distinctWhatsAppNumber('٠٦٠٠٠٠٠٠٠٠', '+212 600-000-000'), undefined);
-  assert.equal(distinctWhatsAppNumber('00212600000000', '212600000000'), undefined);
-  assert.equal(distinctWhatsAppNumber('+33 6 00 00 00 00', '0033600000000'), undefined);
-  assert.equal(distinctWhatsAppNumber('06 00 00 00 00', '+212700000000'), '+212700000000');
-  assert.equal(distinctWhatsAppNumber(null, '+212700000000'), '+212700000000');
+  assert.equal(displayWhatsAppNumber('06 00 00 00 00', null), undefined);
+  assert.equal(displayWhatsAppNumber('06 00 00 00 00', '  '), undefined);
+  assert.equal(displayWhatsAppNumber('06 00 00 00 00', '06 00 00 00 00'), undefined);
+  assert.equal(displayWhatsAppNumber('٠٦٠٠٠٠٠٠٠٠', '+212 600-000-000'), undefined);
+  assert.equal(displayWhatsAppNumber('00212600000000', '212600000000'), undefined);
+  assert.equal(displayWhatsAppNumber('+33 6 00 00 00 00', '0033600000000'), undefined);
+  assert.equal(displayWhatsAppNumber('06 00 00 00 00', '+212700000000'), '0700000000');
+  assert.equal(displayWhatsAppNumber(null, '+212700000000'), '0700000000');
+  assert.equal(displayWhatsAppNumber(null, '00212 600-000-000'), '0600000000');
+  assert.equal(displayWhatsAppNumber(null, '+33 6 00 00 00 00'), '+33 6 00 00 00 00');
 });
 
 test('opens the intended recipient with the parent link in an Arabic draft', () => {
@@ -29,6 +31,7 @@ test('opens the intended recipient with the parent link in an Arabic draft', () 
   const url = new URL(href);
   assert.equal(url.origin, 'https://wa.me');
   assert.equal(url.pathname, '/212700000000');
+  assert.equal(parentWhatsAppLink('+212700000000', publicUrl), href);
   assert.equal(url.searchParams.get('text'), `السلام عليكم، يمكنكم متابعة تقدّم التلميذ عبر هذا الرابط: ${publicUrl}`);
   assert.equal(parentWhatsAppLink(undefined, publicUrl), undefined);
   assert.equal(parentWhatsAppLink('0700000000', ''), undefined);
