@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import type { Goal } from '../../types';
+import type { Goal, GoalUnit } from '../../types';
 import { useGoalsStore } from '../../store/goalsStore';
 import { useAuthStore } from '../../store/authStore';
-import { computeGoal } from '../../lib/goalCalculations';
-import { formatAmountWithUnit, GOAL_TYPE_LABELS, GOAL_UNIT_LABELS } from '../../lib/constants';
+import { canConvertGoalUnit, computeGoal, convertGoalAmount } from '../../lib/goalCalculations';
+import { formatAmountWithUnit, GOAL_TYPE_LABELS, GOAL_UNIT_LABELS, UNITS_FOR_TYPE } from '../../lib/constants';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Primitives';
-import { FormField, NumberInput, Textarea } from '../ui/Field';
+import { FormField, NumberInput, Select, Textarea } from '../ui/Field';
 import { GoalStatusBadge } from '../ui/Badge';
 
 export function AchievementFormModal({
@@ -21,22 +21,27 @@ export function AchievementFormModal({
   const updateGoal = useGoalsStore((s) => s.updateGoal);
   const session = useAuthStore((s) => s.session);
   const [amount, setAmount] = useState('');
+  const [unit, setUnit] = useState<GoalUnit | null>(null);
   const [notes, setNotes] = useState('');
 
   useEffect(() => {
     if (!goal) return;
     setAmount(goal.achievedAmount !== null ? String(goal.achievedAmount) : '');
+    setUnit(goal.unit);
     setNotes(goal.notes ?? '');
   }, [goal]);
 
   if (!goal) return null;
 
-  const numeric = amount === '' ? null : Math.max(0, Number(amount));
+  const selectedUnit = unit && canConvertGoalUnit(unit, goal.unit) ? unit : goal.unit;
+  const availableUnits = UNITS_FOR_TYPE[goal.type].filter((option) => canConvertGoalUnit(option, goal.unit));
+  const numeric = amount === '' ? null : convertGoalAmount(Number(amount), selectedUnit, goal.unit);
+  const invalidAmount = amount !== '' && numeric === null;
   const preview = computeGoal({ targetAmount: goal.targetAmount, achievedAmount: numeric });
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!goal) return;
+    if (!goal || invalidAmount) return;
     updateGoal(
       goal.id,
       {
@@ -59,7 +64,7 @@ export function AchievementFormModal({
           <Button variant="ghost" onClick={onClose}>
             إلغاء
           </Button>
-          <Button type="submit" form="achievement-form">
+          <Button type="submit" form="achievement-form" disabled={invalidAmount}>
             تسجيل الإنجاز
           </Button>
         </>
@@ -74,14 +79,33 @@ export function AchievementFormModal({
           <p className="text-xs text-ink-soft mt-1">المطلوب: {formatAmountWithUnit(goal.targetAmount, goal.unit)}</p>
         </div>
 
-        <FormField label={`الكمية المنجزة (${GOAL_UNIT_LABELS[goal.unit]})`} required>
-          <NumberInput min={0} step={0.25} autoFocus placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        <FormField label="وحدة الإنجاز" htmlFor="achievement-unit"
+          hint={goal.unit === 'aya' ? 'عدد الآيات في الحزب يختلف بحسب المقطع.' : undefined}>
+          <Select id="achievement-unit" value={selectedUnit} onChange={(event) => {
+            const nextUnit = event.target.value as GoalUnit;
+            if (amount !== '') {
+              const converted = convertGoalAmount(Number(amount), selectedUnit, nextUnit);
+              if (converted !== null) setAmount(String(converted));
+            }
+            setUnit(nextUnit);
+          }}>
+            {availableUnits.map((option) => <option key={option} value={option}>{GOAL_UNIT_LABELS[option]}</option>)}
+          </Select>
+        </FormField>
+
+        <FormField label="الكمية المنجزة" htmlFor="achievement-amount"
+          error={invalidAmount ? 'أدخل كمية صالحة.' : undefined}>
+          <NumberInput id="achievement-amount" min={0} step="any" autoFocus placeholder="0"
+            value={amount} onChange={(e) => setAmount(e.target.value)} />
         </FormField>
 
         {numeric !== null && (
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs text-ink-soft">المعاينة:</span>
             <GoalStatusBadge status={preview.status} />
+            {selectedUnit !== goal.unit && (
+              <span className="text-xs text-ink-soft">يعادل {formatAmountWithUnit(numeric, goal.unit)}</span>
+            )}
             {preview.percentage !== null && <span className="text-sm font-bold text-ink tabular-nums">{preview.percentage}%</span>}
           </div>
         )}

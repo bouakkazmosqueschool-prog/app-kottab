@@ -6,6 +6,7 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { useAuthStore } from '../../store/authStore';
 import { getWeekRange, getMonthRange, parseISODate, toISODate, todayISO, buildPeriodLabel, formatShortDate } from '../../lib/dates';
 import { GOAL_TYPE_LABELS, GOAL_UNIT_LABELS, UNITS_FOR_TYPE, DEFAULT_UNIT_FOR_TYPE, PERIOD_TYPE_LABELS } from '../../lib/constants';
+import { convertGoalAmount } from '../../lib/goalCalculations';
 import { Modal } from '../ui/Modal';
 import { Button, Chip } from '../ui/Primitives';
 import { FormField, Select, DateInput, NumberInput, Textarea } from '../ui/Field';
@@ -106,9 +107,19 @@ export function GoalFormModal({
     }
 
     if (isEditing && goal) {
+      let achievedAmount: number | undefined;
+      if (goal.achievedAmount !== null && unit !== goal.unit) {
+        const converted = convertGoalAmount(goal.achievedAmount, goal.unit, unit);
+        if (converted === null) {
+          setError('لا يمكن تحويل إنجاز مسجّل بين الآيات وأجزاء الحزب.');
+          return;
+        }
+        achievedAmount = converted;
+      }
       updateGoal(goal.id, {
         unit,
         targetAmount: amountNum,
+        ...(achievedAmount === undefined ? {} : { achievedAmount }),
         periodType,
         periodLabel: label,
         startDate: startISO,

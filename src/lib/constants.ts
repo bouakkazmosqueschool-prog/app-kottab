@@ -65,7 +65,8 @@ export function formatAmount(amount: number): string {
 }
 
 export function formatAmountWithUnit(amount: number, unit: GoalUnit): string {
-  return `${formatAmount(amount)} ${GOAL_UNIT_LABELS[unit]}`;
+  const formatted = Number.isInteger(amount) ? String(amount) : amount.toFixed(8).replace(/\.?0+$/, '');
+  return `${formatted} ${GOAL_UNIT_LABELS[unit]}`;
 }
 
 /** مبلغ الأداء بالدرهم المغربي */

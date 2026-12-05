@@ -1,4 +1,18 @@
-import type { Goal, GoalStatus } from '../types';
+import type { Goal, GoalStatus, GoalUnit } from '../types';
+
+const EIGHTHS_PER_UNIT = { thumn: 1, rub: 2, nisf: 4, hizb: 8 } as const;
+
+export function canConvertGoalUnit(from: GoalUnit, to: GoalUnit): boolean {
+  return (from === 'aya') === (to === 'aya');
+}
+
+export function convertGoalAmount(amount: number, from: GoalUnit, to: GoalUnit): number | null {
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  if (from === to) return amount;
+  if (from === 'aya' || to === 'aya') return null;
+  const converted = amount * (EIGHTHS_PER_UNIT[from] / EIGHTHS_PER_UNIT[to]);
+  return Number.isFinite(converted) ? converted : null;
+}
 
 /**
  * يحسب حالة الإنجاز تلقائياً بمقارنة المطلوب بالمنجز.
