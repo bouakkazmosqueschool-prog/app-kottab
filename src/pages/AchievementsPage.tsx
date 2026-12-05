@@ -5,8 +5,8 @@ import { useStudentsStore } from '../store/studentsStore';
 import { useGoalsStore } from '../store/goalsStore';
 import { useAuthStore } from '../store/authStore';
 import type { Goal } from '../types';
-import { computeGoal } from '../lib/goalCalculations';
-import { formatAmountWithUnit, HALQA_LABELS } from '../lib/constants';
+import { achievementEntry, computeGoal } from '../lib/goalCalculations';
+import { formatAchievementEntry, formatAmountWithUnit, HALQA_LABELS } from '../lib/constants';
 import { SectionHeader, Card, Chip, Button } from '../components/ui/Primitives';
 import { MultiSelect } from '../components/ui/MultiSelect';
 import { useStudentScope } from '../hooks/useStudentScope';
@@ -97,6 +97,7 @@ export default function AchievementsPage() {
                 <span className="text-sm text-ink-soft">المطلوب: {formatAmountWithUnit(g.targetAmount, g.unit)}</span>
                 {g.achievedAmount !== null && (
                   <>
+                    <span className="text-sm text-ink-soft">المنجز: {formatAchievementEntry(achievementEntry(g))}</span>
                     <GoalStatusBadge status={status} />
                     {percentage !== null && <span className="text-sm font-bold text-ink tabular-nums">{percentage}%</span>}
                   </>

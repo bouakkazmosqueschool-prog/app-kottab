@@ -33,6 +33,21 @@ export const GOAL_UNIT_LABELS: Record<GoalUnit, string> = {
   hizb: 'حزب',
 };
 
+const GOAL_UNIT_PLURALS: Record<GoalUnit, string> = {
+  aya: 'آيات',
+  thumn: 'أثمان',
+  rub: 'أرباع',
+  nisf: 'أنصاف',
+  hizb: 'أحزاب',
+};
+
+const arabicPlural = new Intl.PluralRules('ar');
+
+export function formatAchievementEntry({ amount, unit }: { amount: string; unit: GoalUnit }): string {
+  const label = arabicPlural.select(Number(amount)) === 'few' ? GOAL_UNIT_PLURALS[unit] : GOAL_UNIT_LABELS[unit];
+  return `${amount} ${label}`;
+}
+
 /** نفس الوحدات متاحة لكل أنواع الأهداف الثلاثة (حفظ / مراجعة / ألواح) */
 const ALL_UNITS: GoalUnit[] = ['aya', 'thumn', 'rub', 'nisf', 'hizb'];
 export const UNITS_FOR_TYPE: Record<GoalType, GoalUnit[]> = {

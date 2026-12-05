@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { achievementEntry, canConvertGoalUnit, computeGoal, convertGoalAmount } from '../src/lib/goalCalculations.ts';
+import { formatAchievementEntry } from '../src/lib/constants.ts';
 
 test('compares an achievement in a different subdivision with its goal', () => {
   for (const [quarters, status, percentage] of [
@@ -35,6 +36,9 @@ test('reopens the selected unit without changing the normalized amount or status
   const saved = { unit: 'hizb', achievedUnit: 'rub', achievedAmount, targetAmount: 1 } as const;
   const entry = achievementEntry(saved);
   assert.deepEqual(entry, { amount: '3', unit: 'rub' });
+  assert.equal(formatAchievementEntry(entry), '3 أرباع');
+  assert.equal(formatAchievementEntry(achievementEntry({ unit: 'aya', achievedAmount: 8 })), '8 آيات');
+  assert.equal(formatAchievementEntry(achievementEntry({ unit: 'hizb', achievedAmount: 0.75 })), '0.75 حزب');
   assert.equal(convertGoalAmount(Number(entry.amount), entry.unit, saved.unit), achievedAmount);
   assert.deepEqual(computeGoal(saved), { status: 'incomplete', percentage: 75 });
   assert.deepEqual(achievementEntry({ unit: 'hizb', achievedAmount: 0.75 }), { amount: '0.75', unit: 'hizb' });
