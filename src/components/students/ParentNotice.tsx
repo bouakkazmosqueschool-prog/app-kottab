@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CircleAlert, Info, TriangleAlert } from 'lucide-react';
+import { CircleAlert, Info, MessageCircle, TriangleAlert } from 'lucide-react';
 import { supabase } from '../../lib/supabaseClient';
+import { parentWhatsAppLink } from '../../lib/whatsApp';
 import { FormField, Select, Textarea } from '../ui/Field';
 import { Button, Card } from '../ui/Primitives';
 
@@ -28,7 +29,11 @@ export function ParentNoticeBanner({ notice }: { notice: ParentNotice }) {
   );
 }
 
-export function ParentNoticeEditor({ studentId }: { studentId: string }) {
+export function ParentNoticeEditor({ studentId, publicUrl, whatsApp }: {
+  studentId: string;
+  publicUrl: string;
+  whatsApp?: string;
+}) {
   const [notice, setNotice] = useState<ParentNotice | null>();
   const [message, setMessage] = useState('');
   const [priority, setPriority] = useState<Priority>('info');
@@ -82,6 +87,8 @@ export function ParentNoticeEditor({ studentId }: { studentId: string }) {
     if (trimmed && trimmed.length <= MAX_LENGTH) void save({ message: trimmed, priority });
   }
 
+  const shareUrl = notice && !saving ? parentWhatsAppLink(whatsApp, publicUrl, notice.message) : undefined;
+
   return (
     <Card className="p-4 sm:p-5">
       <h3 className="font-display text-lg font-bold text-ink">رسالة إلى وليّ الأمر</h3>
@@ -113,6 +120,12 @@ export function ParentNoticeEditor({ studentId }: { studentId: string }) {
               <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => void save(null)}>
                 إزالة الرسالة
               </Button>
+            )}
+            {shareUrl && (
+              <a href={shareUrl} target="_blank" rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal/10 px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal/20">
+                <MessageCircle className="size-3.5" aria-hidden="true" /> مشاركة الرسالة المنشورة عبر واتساب
+              </a>
             )}
           </div>
           {status && <p className="text-sm text-ink-soft" role="status">{status}</p>}

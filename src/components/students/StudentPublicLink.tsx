@@ -4,8 +4,13 @@ import { supabase } from '../../lib/supabaseClient';
 import { Button, Card } from '../ui/Primitives';
 import { Modal } from '../ui/Modal';
 import { parentWhatsAppLink } from '../../lib/whatsApp';
+import { ParentNoticeEditor } from './ParentNotice';
 
-export function StudentPublicLink({ studentId, whatsApp }: { studentId: string; whatsApp?: string }) {
+export function StudentPublicLink({ studentId, whatsApp, canEditNotice }: {
+  studentId: string;
+  whatsApp?: string;
+  canEditNotice: boolean;
+}) {
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState('');
@@ -101,6 +106,9 @@ export function StudentPublicLink({ studentId, whatsApp }: { studentId: string; 
       <div role="status" aria-live="polite" className={message ? 'text-xs text-ink-soft' : 'sr-only'}>{message}</div>
     </div>
   </Card>
+    {canEditNotice && (
+      <ParentNoticeEditor studentId={studentId} whatsApp={whatsApp} publicUrl={busy || confirm ? '' : url} />
+    )}
     <Modal open={confirm} onClose={() => { if (!busy) setConfirm(false); }} title="تجديد رابط المتابعة؟" size="sm"
       footer={<>
         <Button variant="ghost" disabled={busy} onClick={() => setConfirm(false)}>إلغاء</Button>

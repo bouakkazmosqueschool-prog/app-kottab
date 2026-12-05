@@ -25,7 +25,6 @@ import { StudentFormModal } from '../components/students/StudentFormModal';
 import { AssignedStudentContactsModal } from '../components/students/AssignedStudentContactsModal';
 import { StudentBulletinModal } from '../components/students/StudentBulletinModal';
 import { StudentPublicLink } from '../components/students/StudentPublicLink';
-import { ParentNoticeEditor } from '../components/students/ParentNotice';
 
 export default function StudentDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -184,11 +183,8 @@ export default function StudentDetailPage() {
         </div>
       </Card>
 
-      <StudentPublicLink key={student.id} studentId={student.id}
-        whatsApp={whatsApp} />
-      {session && (assignedTeacher || canSeeAllStudents(session.teacherName)) && (
-        <ParentNoticeEditor key={`${session.teacherId}:${student.id}`} studentId={student.id} />
-      )}
+      <StudentPublicLink key={`${session?.teacherId}:${student.id}`} studentId={student.id}
+        whatsApp={whatsApp} canEditNotice={!!session && (!!assignedTeacher || canSeeAllStudents(session.teacherName))} />
       {contactScope && contactEditor === contactScope && editableContacts && (
         <AssignedStudentContactsModal key={contactScope} studentId={student.id}
           initialPhone={editableContacts.phone} initialWhatsApp={editableContacts.whatsAppOverride ?? null}
