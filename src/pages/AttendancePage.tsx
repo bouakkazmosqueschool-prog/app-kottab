@@ -34,6 +34,10 @@ function monthLabel(period: string): string {
 export default function AttendancePage() {
   const students = useStudentsStore((s) => s.students);
   const records = useAttendanceStore((s) => s.records);
+  const initialized = useAttendanceStore((s) => s.initialized);
+  const loadError = useAttendanceStore((s) => s.error);
+  const writeError = useAttendanceStore((s) => s.writeError);
+  const init = useAttendanceStore((s) => s.init);
   const setStatus = useAttendanceStore((s) => s.setStatus);
   const clear = useAttendanceStore((s) => s.clear);
   const session = useAuthStore((s) => s.session);
@@ -141,6 +145,24 @@ export default function AttendancePage() {
 
   const singleDetail = reportStudent !== 'all' && report.length === 1 ? report[0] : null;
 
+  if (!initialized) {
+    return (
+      <div className="flex flex-col gap-6">
+        <SectionHeader title="الحضور والغياب" />
+        <Card className="flex flex-col items-start gap-3 p-4">
+          {loadError ? (
+            <>
+              <p role="alert" className="text-sm text-clay">تعذّر تحميل سجل الحضور.</p>
+              <Button size="sm" onClick={() => void init()}>إعادة المحاولة</Button>
+            </>
+          ) : (
+            <p role="status" className="text-sm text-ink-soft">جارٍ تحميل سجل الحضور...</p>
+          )}
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <SectionHeader
@@ -154,6 +176,12 @@ export default function AttendancePage() {
           ) : undefined
         }
       />
+
+      {writeError && (
+        <p role="alert" className="no-print rounded-lg bg-clay/10 px-3 py-2 text-sm text-clay">
+          تعذّر حفظ تغيير الحضور. حاول مجدداً.
+        </p>
+      )}
 
       <div className="flex gap-2 no-print">
         <Chip active={view === 'entry'} onClick={() => setView('entry')}>

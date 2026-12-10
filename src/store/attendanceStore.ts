@@ -34,6 +34,7 @@ interface AttendanceState {
   records: Attendance[];
   loading: boolean;
   error: string | null;
+  writeError: string | null;
   initialized: boolean;
   init: () => Promise<void>;
   /** يسجّل/يُحدّث حالة حضور تلميذ في يوم (حاضر/غائب). الأستاذ ومدير النظام فقط عبر RLS. */
@@ -44,46 +45,71 @@ interface AttendanceState {
 }
 
 let channel: RealtimeChannel | null = null;
-let initStarted = false;
+let loadVersion = 0;
+const changesDuringLoad = new Map<string, Attendance | null>();
 
 export const useAttendanceStore = create<AttendanceState>()((set, get) => ({
   records: [],
   loading: false,
   error: null,
+  writeError: null,
   initialized: false,
 
   init: async () => {
-    if (initStarted) return;
-    initStarted = true;
+    if (get().loading || get().initialized) return;
+    const version = ++loadVersion;
+    changesDuringLoad.clear();
     set({ loading: true, error: null });
 
-    // RLS تُرجع فقط سجلات التلاميذ المرئيين للمستخدم (أستاذهم أو المدير/المشرف)
-    const { data, error } = await supabase.from('attendance').select('*');
-    if (error) {
-      initStarted = false;
-      set({ loading: false, error: error.message });
-      return;
-    }
-    set({ records: (data as AttendanceRow[]).map(rowToAttendance), loading: false, initialized: true });
-
-    channel = supabase
+    channel ??= supabase
       .channel('attendance-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, (payload) => {
-        set((state) => {
-          if (payload.eventType === 'DELETE') {
-            return { records: state.records.filter((r) => r.id !== (payload.old as AttendanceRow).id) };
-          }
-          const updated = rowToAttendance(payload.new as AttendanceRow);
-          const exists = state.records.some((r) => r.id === updated.id);
-          return {
-            records: exists ? state.records.map((r) => (r.id === updated.id ? updated : r)) : [...state.records, updated],
-          };
-        });
+        const updated = payload.eventType === 'DELETE' ? null : rowToAttendance(payload.new as AttendanceRow);
+        const id = updated?.id ?? (payload.old as AttendanceRow).id;
+        if (!get().initialized) {
+          if (get().loading) changesDuringLoad.set(id, updated);
+          return;
+        }
+        set(({ records }) => ({
+          records: updated
+            ? records.some((r) => r.id === id)
+              ? records.map((r) => (r.id === id ? updated : r))
+              : [...records, updated]
+            : records.filter((r) => r.id !== id),
+        }));
       })
       .subscribe();
+
+    // RLS scopes every page. The primary key cursor is unaffected by deletions on earlier pages.
+    const records = new Map<string, Attendance>();
+    let cursor: string | undefined;
+    while (true) {
+      const query = supabase.from('attendance').select('*').order('id').limit(1000);
+      const { data, error } = await (cursor === undefined ? query : query.gt('id', cursor));
+      if (version !== loadVersion) return;
+      if (error) {
+        changesDuringLoad.clear();
+        set({ loading: false, error: error.message });
+        return;
+      }
+      const rows = data as AttendanceRow[];
+      const last = rows.at(-1);
+      // A server-side row cap can produce a short page before the end.
+      if (!last) break;
+      for (const row of rows) records.set(row.id, rowToAttendance(row));
+      cursor = last.id;
+    }
+
+    for (const [id, updated] of changesDuringLoad) {
+      if (updated) records.set(id, updated);
+      else records.delete(id);
+    }
+    changesDuringLoad.clear();
+    set({ records: [...records.values()], loading: false, initialized: true });
   },
 
   setStatus: async (studentId, date, status) => {
+    set({ writeError: null });
     const existing = get().records.find((r) => r.studentId === studentId && r.date === date);
     const now = new Date().toISOString();
     const { error } = await supabase.from('attendance').upsert(
@@ -99,7 +125,7 @@ export const useAttendanceStore = create<AttendanceState>()((set, get) => ({
       { onConflict: 'student_id,date' },
     );
     if (error) {
-      set({ error: error.message });
+      set({ writeError: error.message });
       return false;
     }
     return true;
@@ -108,8 +134,9 @@ export const useAttendanceStore = create<AttendanceState>()((set, get) => ({
   clear: async (studentId, date) => {
     const existing = get().records.find((r) => r.studentId === studentId && r.date === date);
     if (!existing) return;
+    set({ writeError: null });
     const { error } = await supabase.from('attendance').delete().eq('id', existing.id);
-    if (error) set({ error: error.message });
+    if (error) set({ writeError: error.message });
   },
 
   reset: () => {
@@ -117,7 +144,8 @@ export const useAttendanceStore = create<AttendanceState>()((set, get) => ({
       supabase.removeChannel(channel);
       channel = null;
     }
-    initStarted = false;
-    set({ records: [], loading: false, error: null, initialized: false });
+    loadVersion += 1;
+    changesDuringLoad.clear();
+    set({ records: [], loading: false, error: null, writeError: null, initialized: false });
   },
 }));
