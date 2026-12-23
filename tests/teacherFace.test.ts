@@ -75,11 +75,16 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     assert.equal((await call({...await fresh(),scores:[0.05,0.1,0.04]})).error,'spoof');
     assert.equal((await call({...await fresh(),scores:[1,null,1]})).error,'invalid');
     assert.equal((await call({...await fresh(),scores:undefined})).error,'invalid');
-    assert.equal((await call({...await fresh(),motion:vector(),sample:vector()})).error,'spoof');
+    assert.equal((await call({...await fresh(),motion:vector(),sample:vector()})).error,'stalled');
+    assert.equal((await call({...await fresh(),scores:[-0.01,1,1]})).error,'invalid');
+    assert.equal((await call({...await fresh(),scores:[0.01,0.99,0.02]})).error,'spoof');
+    assert.equal((await call({...await fresh(),scores:[0.2,0.2,0.2]})).error,'spoof');
     const flat = await call({...await fresh(),residuals:[0.7,0.4]});
     assert.ok(flat.direction && !flat.saved);
-    const doubtful = async () => {
-      const proof = {...await fresh(),scores:[0.68,0.65,0.8]};
+    const retry = await call({...await fresh(),recaptured:true});
+    assert.ok(retry.direction && !retry.saved && !retry.name);
+    const doubtful = async (scores=[0.68,0.65,0.8]) => {
+      const proof = {...await fresh(),scores};
       const reply = await call(proof);
       assert.ok(reply.direction==='left' || reply.direction==='right');
       assert.equal(reply.saved,undefined);
@@ -90,7 +95,8 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     const wrong = await doubtful();
     assert.equal((await call({...wrong,angles:[0,-wrong.angles[1],0]})).error,'uncertain');
     assert.equal((await call({...await doubtful(),first:vector(0.03)})).error,'uncertain');
-    assert.equal((await call(await doubtful())).saved,true);
+    assert.equal((await call({...await doubtful(),scores:[0.8,0.92,0.05]})).error,'spoof');
+    assert.equal((await call({...await doubtful([0.03,0.98,0.97]),scores:[0.97,0.04,0.91]})).saved,true);
     await signIn(director,'authenticated');
     await revoke();
     await signIn(kiosk,'qtub_clock_kiosk');

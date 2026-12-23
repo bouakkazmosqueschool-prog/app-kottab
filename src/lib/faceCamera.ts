@@ -142,6 +142,7 @@ function proof(first: Frame, motion: Frame, last: Frame) {
 
 export async function passiveScan(read: Reader, hint: Hint) {
   const frames: Frame[] = [];
+  let recaptured = false;
   const until = performance.now()+12000;
   hint('انظر إلى الكاميرا بشكل طبيعي');
   while (frames.length<3) {
@@ -154,10 +155,21 @@ export async function passiveScan(read: Reader, hint: Hint) {
       continue;
     }
     frames.push(frame);
+    if (frames.length===3 && !recaptured && performance.now()+3500<until &&
+      (frames.filter(f => (f.scoreLive ?? 0)<0.10).length>=2 ||
+        frames.every(f => (f.scoreLive ?? 0)<0.35))) {
+      // Allow exposure to settle once. Keep checking continuity during the adjustment.
+      recaptured=true;
+      frames.length=0;
+      hint('واجه الضوء وقرّب وجهك قليلًا. سنعيد التحقّق تلقائيًا');
+      const settle=performance.now()+1500;
+      while (performance.now()<settle) await read(true);
+      continue;
+    }
     hint('جارٍ التحقّق… ابقَ أمام الكاميرا');
     if (frames.length<3) await new Promise(resolve => setTimeout(resolve,140));
   }
-  return proof(frames[0],frames[1],frames[2]);
+  return { ...proof(frames[0],frames[1],frames[2]), recaptured };
 }
 
 export async function headCheck(read: Reader, previous: ReturnType<typeof proof>, direction: string, hint: Hint) {

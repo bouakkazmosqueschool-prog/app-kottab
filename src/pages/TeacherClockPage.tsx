@@ -25,7 +25,7 @@ const messages: Record<string,string> = {
   camera: 'تعذّر فتح الكاميرا. اسمح باستخدامها وتأكد من اتصالها.',
   multiple: 'ظهر أكثر من وجه. قف وحدك أمام الكاميرا.',
   lost: 'تغيّر الوجه أو خرج من الإطار. أعد المحاولة.',
-  spoof: 'تعذّر تأكيد الحضور المباشر. واجه الكاميرا في إضاءة متوازنة وأعد المحاولة.',
+  spoof: 'لم نتمكّن من التحقّق من حضورك. اجعل الضوء أمامك وتجنّب الانعكاسات ثم أعد المسح.',
   uncertain: 'تعذّر التأكد من الهوية. حسّن الإضاءة وأعد المسح.',
   network: 'تعذّر تأكيد العملية. تحقّق من الاتصال وأعد المحاولة.',
 };
@@ -168,7 +168,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
           deadline(16000,'step');
           const proof = await model.passiveScan(read,guide);
           deadline(12000,'network');
-          guide('جارٍ تأكيد الهوية… ابقَ أمام الكاميرا');
+          guide('جارٍ التحقّق من الحضور… ابقَ أمام الكاميرا');
           match = await request({op:'scan',token:ticket.token,...proof},signal);
           if (match.direction) {
             deadline(16000,'turnTimeout');

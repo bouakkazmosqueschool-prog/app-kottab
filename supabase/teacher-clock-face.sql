@@ -146,8 +146,11 @@ begin
         where jsonb_typeof(v)<>'number') then return '{"error":"invalid"}'; end if;
     select array_agg(v::real order by i) into confidence from jsonb_array_elements_text(req->'scores') with ordinality as e(v,i);
     select array_agg(v::real order by i) into angles from jsonb_array_elements_text(req->'angles') with ordinality as e(v,i);
-    if exists(select from unnest(confidence) v where v not between 0.10 and 1)
-      or (select avg(v) from unnest(confidence) v)<0.35 then return '{"error":"spoof"}'; end if;
+    if exists(select from unnest(confidence) v where v not between 0 and 1)
+      then return '{"error":"invalid"}'; end if;
+    -- An isolated bad exposure can only lead to a challenge, never a passive match.
+    if (select count(*) from unnest(confidence) v where v<0.10)>=2
+      or (select max(v) from unnest(confidence) v)<0.35 then return '{"error":"spoof"}'; end if;
     if ticket.gesture='passive' then
       if exists(select from unnest(angles) v where abs(v)>0.18) then return '{"error":"uncertain"}'; end if;
       -- A high classifier score alone cannot clear a flat, translated image.
@@ -157,9 +160,13 @@ begin
         where jsonb_typeof(v)<>'number' or v::text::real not between 0 and 30
       ) then return '{"error":"invalid"}'; end if;
       step_up := (select min(v)<0.75 or avg(v)<0.90 from unnest(confidence) v)
+        or coalesce(req->>'recaptured','false')<>'false'
         or least((req->'residuals'->>0)::real,(req->'residuals'->>1)::real)<3.5;
     else
       direction := case ticket.gesture when 'right' then 1 else -1 end;
+      -- Require a credible new frontal observation after the turn.
+      if confidence[3]<0.35 or (select avg(v) from unnest(confidence) v)<0.35
+        then return '{"error":"spoof"}'; end if;
       if stamp-ticket.issued>interval '28 seconds' or ticket.probe_hash is null
         or ticket.probe_hash is distinct from digest((req->'first')::text,'sha256')
         or abs(angles[1])>0.18 or abs(angles[2])>0.65 or abs(angles[3])>0.15
@@ -183,7 +190,7 @@ begin
     if distance(first_frame,sample)>0.38 or distance(motion,sample)>0.45 or distance(first_frame,motion)>0.45
       then return '{"error":"uncertain"}'; end if;
     if greatest(distance(first_frame,motion),distance(first_frame,sample),distance(motion,sample))<0.001
-      then return '{"error":"spoof"}'; end if;
+      then return '{"error":"stalled"}'; end if;
     if ticket.gesture='passive' and (step_up or distance(first_frame,motion)<0.005 or distance(motion,sample)<0.005) then
       insert into face_sessions(owner_id,phase,profile,gesture,probe_hash)
         values(auth.uid(),ticket.phase,ticket.profile,case when random()<0.5 then 'left' else 'right' end,
