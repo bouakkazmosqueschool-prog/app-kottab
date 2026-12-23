@@ -206,8 +206,14 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
               {frame.valid ? 'الوجه واضح' : frame.box ? 'عدّل موضع وجهك' : 'ضع وجهك داخل الإطار'}
             </div>}
           </div>
-          {busy && progress !== null && <progress aria-label="مدى فتح الفم" max={1} value={progress}
-            className="h-2 w-full accent-teal" />}
+          {busy && progress !== null && <div className="flex items-center gap-3" dir="ltr">
+            <div role="progressbar" aria-label="مدى فتح الفم" aria-valuenow={Math.round(progress*100)}
+              className="h-2.5 flex-1 overflow-hidden rounded-full bg-ink/15">
+              <div className="h-full rounded-full bg-teal motion-safe:transition-[width] motion-safe:duration-100"
+                style={{ width: Math.round(progress*100)+'%' }} />
+            </div>
+            <span className="w-12 text-end text-sm font-bold tabular-nums text-teal">{Math.round(progress*100)}%</span>
+          </div>}
           {!busy && <p className="text-sm leading-6 text-ink-soft">
             {enroll ? 'اختر اسمك ووافق على حفظ مرجع الوجه ثم ابدأ المسح.' :
               'المسح اختياري. قف وحدك أمام الكاميرا واتبع التعليمات. لا تُحفظ الصور ولا يُسجَّل الوقت إلا بعد اختيارك.'}

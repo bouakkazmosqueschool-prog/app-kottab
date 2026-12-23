@@ -102,12 +102,16 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
       if (sample.length !== 128 || !sample.every(Number.isFinite)) throw new Error('model');
       if (anchor && api.euclideanDistance(anchor, sample) > 0.45) throw new Error('lost');
       const mouth = face.landmarks.getMouth();
-      const lips = distance(mouth[14],mouth[18]) / distance(mouth[0],mouth[6]);
+      // Average three vertical gaps on each lip contour, normalized by mouth width.
+      const width = distance(mouth[0],mouth[6]);
+      const gap = (a: number,b: number) => distance(mouth[a],mouth[b])/width;
+      const lips = (gap(13,19)+gap(14,18)+gap(15,17))/3;
+      const outer = (gap(2,10)+gap(3,9)+gap(4,8))/3;
       const eyes = (eye(face.landmarks.getLeftEye()) + eye(face.landmarks.getRightEye())) / 2;
-      if (!Number.isFinite(lips+eyes)) return adjust('انظر مباشرة إلى الكاميرا');
+      if (!Number.isFinite(lips+outer+eyes)) return adjust('انظر مباشرة إلى الكاميرا');
       anchor ??= sample;
       show({ ...frame, valid:true });
-      return { sample, eyes, lips };
+      return { sample, eyes, lips, outer };
     } finally {
       ctx.clearRect(0,0,canvas.width,canvas.height);
     }
@@ -116,32 +120,51 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
 
 export async function challenge(read: ReturnType<typeof camera>, gesture: string, hint: Hint, progress: (value: number | null) => void) {
   if (gesture !== 'mouth' && gesture !== 'double') throw new Error('expired');
-  async function step(label: string, opening: boolean, baseline = 0) {
-    const until = performance.now() + 10000;
-    progress(opening ? 0 : null);
+  type Frame = NonNullable<Awaited<ReturnType<typeof read>>>;
+  async function neutral(label: string, motion?: Frame) {
+    const until = performance.now()+10000;
     hint(label);
-    while (performance.now() < until) {
+    while (performance.now()<until) {
       const frame = await read();
       if (!frame) continue;
-      if (opening) {
-        const goal = Math.max(0.22,baseline+0.15);
-        if (frame.lips >= goal && frame.lips <= 1) return frame;
-        progress(Math.max(0,Math.min(1,(frame.lips-baseline)/(goal-baseline))));
-        hint(frame.lips > baseline+0.05 ? 'افتح فمك أكثر قليلًا حتى يكتمل الشريط' : label);
-      } else if (frame.eyes < 0.14 || frame.eyes > 0.65) {
+      if (frame.eyes < 0.14 || frame.eyes > 0.65) {
         hint('ظهر وجهك. انظر مباشرة إلى الكاميرا وافتح عينيك');
-      } else if (frame.lips > 0.16) {
-        hint('ظهر وجهك. أطبق شفتيك برفق دون ابتسام');
+      } else if (frame.lips > 0.16 || (motion && (motion.lips-frame.lips < 0.06 || motion.outer-frame.outer < 0.06))) {
+        hint('أطبق شفتيك برفق دون ابتسام واثبت');
       } else return frame;
     }
     throw new Error('step');
   }
-  const start = await step('ضع وجهك وسط الصورة وأغلق فمك',false);
-  const motion = await step('افتح فمك بوضوح حتى تتغيّر التعليمات',true,start.lips);
-  const middle = await step('أغلق فمك الآن واثبت',false);
-  const again = gesture === 'double' ? await step('افتح فمك مرة ثانية حتى تتغيّر التعليمات',true,middle.lips) : null;
-  const end = again ? await step('أغلق فمك مرة أخرى واثبت',false) : middle;
+  async function open(label: string, base: Frame) {
+    const until = performance.now()+10000;
+    hint(label);
+    progress(0);
+    while (performance.now()<until) {
+      const frame = await read();
+      if (!frame) continue;
+      const innerGain = frame.lips-base.lips;
+      const outerGain = frame.outer-base.outer;
+      const ready = frame.lips >= 0.12 && frame.lips <= 1 && innerGain >= 0.08 && outerGain >= 0.085;
+      if (ready) {
+        progress(1);
+        return frame;
+      }
+      const change = (innerGain / Math.max(0.08,0.12-base.lips) + outerGain / 0.085)/2;
+      progress(Math.max(0,Math.min(0.99,change)));
+      hint(change > 0.25 ? 'افتح فمك أكثر قليلًا واثبت' :
+        performance.now() > until-6500 ? 'أغلق فمك ثم افتحه ببطء مع إبقاء رأسك ثابتًا' : label);
+    }
+    throw new Error('step');
+  }
+  const start = await neutral('ضع وجهك وسط الصورة وأغلق فمك');
+  const motion = await open('افتح فمك ببطء واثبت حتى يتغيّر التوجيه',start);
+  const middle = await neutral('أغلق فمك الآن واثبت',motion);
+  const again = gesture === 'double' ? await open('افتح فمك مرة ثانية واثبت',middle) : null;
+  const end = again ? await neutral('أغلق فمك مرة أخرى واثبت',again) : middle;
+  progress(null);
   return { first:start.sample, motion:motion.sample, sample:end.sample,
     before:start.eyes, after:end.eyes, closed:start.lips, rest:end.lips, change:motion.lips,
-    ...(again && { middle:middle.sample, again:again.sample, between:middle.lips, second:again.lips }) };
+    outerStart:start.outer, outerOpen:motion.outer, outerEnd:end.outer,
+    ...(again && { middle:middle.sample, again:again.sample, between:middle.lips, second:again.lips,
+      outerMiddle:middle.outer, outerSecond:again.outer }) };
 }

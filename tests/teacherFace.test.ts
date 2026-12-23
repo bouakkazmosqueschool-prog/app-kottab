@@ -50,6 +50,12 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     const face = await readFile(new URL('../supabase/teacher-clock-face.sql', import.meta.url), 'utf8');
     await db.exec(face);
     await db.exec(face);
+    const cycle = async (values: number[]) => (await db.query<{valid:boolean}>(
+      'select teacher_clock_private.mouth_cycle($1,$2,$3,$4,$5,$6) as valid',values)).rows[0].valid;
+    assert.equal(await cycle([0.033,0.163,0.033,0.325,0.478,0.325]),true);
+    assert.equal(await cycle([0.033,0.088,0.033,0.325,0.395,0.325]),false);
+    assert.equal(await cycle([0.033,0.163,0.033,0.325,0.325,0.325]),false);
+    assert.equal(await cycle([0.033,0.163,0.15,0.325,0.478,0.47]),false);
     const revoke = () => db.query('select public.teacher_clock_revoke_face($1) as removed',[teacher]);
     const call = async (req: object) => (await db.query<{ result: {
       token?: string; name?: string; saved?: boolean; removed?: boolean; error?: string; recorded_at?: string; gesture?: string;

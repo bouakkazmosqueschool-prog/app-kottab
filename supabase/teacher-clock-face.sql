@@ -77,6 +77,23 @@ returns double precision language sql immutable strict set search_path = '' as $
   select sqrt(sum((x-y)::double precision ^ 2)) from unnest(a,b) as pair(x,y)
 $$;
 
+-- Validate opening and return to rest on both lip contours. Older clients
+-- without outer contour measurements still have to meet the original thresholds.
+create or replace function teacher_clock_private.mouth_cycle(
+  initial_gap numeric, peak numeric, final_gap numeric,
+  outer_start numeric, outer_peak numeric, outer_end numeric
+) returns boolean language sql immutable set search_path = '' as $$
+  select initial_gap between 0 and 0.16 and final_gap between 0 and 0.16
+    and peak between 0.12 and 1 and peak-final_gap >= 0.06
+    and case when outer_start is null and outer_peak is null and outer_end is null
+      then peak >= 0.22 and peak-initial_gap >= 0.15
+      else peak-initial_gap >= 0.08 and outer_start between 0 and 2 and outer_end between 0 and 2
+        and outer_peak between 0 and 2 and outer_peak-outer_start >= 0.085 and outer_peak-outer_end >= 0.06
+    end
+$$;
+revoke all on function teacher_clock_private.mouth_cycle(numeric,numeric,numeric,numeric,numeric,numeric)
+  from public,anon,authenticated,qtub_clock_kiosk;
+
 -- Single kiosk-only endpoint. No client-supplied identity for recognition or punch.
 create or replace function public.teacher_clock_face(req jsonb)
 returns jsonb language plpgsql security definer set search_path = pg_catalog, teacher_clock_private, extensions, pg_temp as $$
@@ -132,12 +149,13 @@ begin
   -- Require closed / open / closed, once or twice as requested by the server.
   if op='scan' and not coalesce(
     (req->>'before')::real between 0.14 and 0.65 and (req->>'after')::real between 0.14 and 0.65
-    and (req->>'closed')::real between 0 and 0.16 and (req->>'rest')::real between 0 and 0.16
-    and (req->>'change')::real between 0.22 and 1
-    and (req->>'change')::numeric >= (req->>'closed')::numeric + 0.15
-    and (ticket.gesture='mouth' or (ticket.gesture='double'
-      and (req->>'between')::real between 0 and 0.16 and (req->>'second')::real between 0.22 and 1
-      and (req->>'second')::numeric >= (req->>'between')::numeric + 0.15)),false)
+    and mouth_cycle((req->>'closed')::numeric,(req->>'change')::numeric,
+      (case ticket.gesture when 'double' then req->>'between' else req->>'rest' end)::numeric,
+      (req->>'outerStart')::numeric,(req->>'outerOpen')::numeric,
+      (case ticket.gesture when 'double' then req->>'outerMiddle' else req->>'outerEnd' end)::numeric)
+    and (ticket.gesture='mouth' or (ticket.gesture='double' and mouth_cycle(
+      (req->>'between')::numeric,(req->>'second')::numeric,(req->>'rest')::numeric,
+      (req->>'outerMiddle')::numeric,(req->>'outerSecond')::numeric,(req->>'outerEnd')::numeric))),false)
     then return '{"error":"uncertain"}'; end if;
 
   foreach err in array (case when op='punch' then array['sample']
