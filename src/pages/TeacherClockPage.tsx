@@ -22,6 +22,7 @@ const messages: Record<string,string> = {
   camera: 'تعذّر فتح الكاميرا. اسمح باستخدامها وتأكد من اتصالها.',
   multiple: 'ظهر أكثر من وجه. قف وحدك أمام الكاميرا.',
   lost: 'تغيّر الوجه أو خرج من الإطار. أعد المحاولة.',
+  spoof: 'تعذّر تأكيد الحضور المباشر. واجه الكاميرا في إضاءة متوازنة وأعد المحاولة.',
   uncertain: 'تعذّر التأكد من الهوية. حسّن الإضاءة وأعد المسح.',
   network: 'تعذّر تأكيد العملية. تحقّق من الاتصال وأعد المحاولة.',
 };
@@ -65,7 +66,6 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
   const [frame, setFrame] = useState<FaceFrame | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const current = useRef<AbortController | null>(null);
   const choice = useRef<ClockAction | null>(null);
@@ -74,7 +74,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
     current.current?.abort();
     current.current = null;
     choice.current = null;
-    setFrame(null); setProgress(null);
+    setFrame(null);
     setTeacher(''); setConsent(false);
     setActions([]); setBusy(false); setName(''); setHint(message); setError(problem);
   }
@@ -156,10 +156,13 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       signal.throwIfAborted();
       if (!ticket.token) throw new Error('network');
       deadline(30000);
-      const proof = await model.challenge(read,ticket.gesture,guide,setProgress);
-      signal.throwIfAborted();
-      setHint('ابقَ أمام الكاميرا…');
-      const match = await request({op:'scan',token:ticket.token,...proof},signal);
+      const proof = await model.passiveScan(read,guide);
+      let match = await request({op:'scan',token:ticket.token,...proof},signal);
+      if (match.direction) {
+        deadline(17000);
+        const additional = await model.headCheck(read,proof,match.direction,guide);
+        match = await request({op:'scan',token:match.token,...additional},signal);
+      }
       if (enroll && match.saved) return reset('تم حفظ مرجع الوجه بموافقة الأستاذ.');
       if (enroll || !match.name || !match.token) throw new Error('uncertain');
       deadline(9000);
@@ -172,11 +175,11 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       setHint(allowed.length === 1 ? 'ابقَ أمام الكاميرا واضغط للتأكيد' : 'ابقَ أمام الكاميرا واختر العملية');
       while (!choice.current) await read();
       // Capture a fresh frame after the deliberate choice, even if a read was in flight.
-      const final = await read();
+      const final = await read(false,true);
       if (!final) throw new Error('lost');
       setName(''); setHint('جارٍ تسجيل التوقيت…');
       deadline(15000,'network');
-      const result = await request({op:'punch',token:match.token,action:choice.current,sample:final.sample},signal);
+      const result = await request({op:'punch',token:match.token,action:choice.current,sample:final.sample,live:final.scoreLive},signal);
       if (!result.recorded_at) throw new Error('network');
       reset('تم التسجيل بنجاح على الساعة ' + clockTime(result.recorded_at));
     } catch (cause) {
@@ -214,17 +217,9 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
               {frame.valid ? 'الوجه واضح' : frame.box ? 'عدّل موضع وجهك' : 'ضع وجهك داخل الإطار'}
             </div>}
           </div>
-          {busy && progress !== null && <div className="flex items-center gap-3" dir="ltr">
-            <div role="progressbar" aria-label="مدى فتح الفم" aria-valuenow={Math.round(progress*100)}
-              className="h-2.5 flex-1 overflow-hidden rounded-full bg-ink/15">
-              <div className="h-full rounded-full bg-teal motion-safe:transition-[width] motion-safe:duration-100"
-                style={{ width: Math.round(progress*100)+'%' }} />
-            </div>
-            <span className="w-12 text-end text-sm font-bold tabular-nums text-teal">{Math.round(progress*100)}%</span>
-          </div>}
           {!busy && <p className="text-sm leading-6 text-ink-soft">
             {enroll ? 'اختر اسمك ووافق على حفظ مرجع الوجه ثم ابدأ المسح.' :
-              'المسح اختياري. قف وحدك أمام الكاميرا واتبع التعليمات. لا تُحفظ الصور ولا يُسجَّل الوقت إلا بعد اختيارك.'}
+              'المسح اختياري. قف وحدك وانظر إلى الكاميرا. قد يُطلب منك تحريك رأسك للتأكد. لا تُحفظ الصور ولا يُسجَّل الوقت إلا بعد اختيارك.'}
           </p>}
           {error && <p role="alert" className="text-clay">{error}</p>}
           <div role="status" className="text-center font-semibold text-teal">

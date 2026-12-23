@@ -50,16 +50,9 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     const face = await readFile(new URL('../supabase/teacher-clock-face.sql', import.meta.url), 'utf8');
     await db.exec(face);
     await db.exec(face);
-    const cycle = async (values: number[]) => (await db.query<{valid:boolean}>(
-      'select teacher_clock_private.mouth_cycle($1,$2,$3,$4,$5,$6) as valid',values)).rows[0].valid;
-    assert.equal(await cycle([0.033,0.163,0.033,0.325,0.478,0.325]),true);
-    assert.equal(await cycle([0.033,0.088,0.033,0.325,0.395,0.325]),true);
-    assert.equal(await cycle([0.033,0.068,0.033,0.325,0.37,0.325]),false);
-    assert.equal(await cycle([0.033,0.163,0.033,0.325,0.325,0.325]),false);
-    assert.equal(await cycle([0.033,0.163,0.15,0.325,0.478,0.47]),false);
     const revoke = () => db.query('select public.teacher_clock_revoke_face($1) as removed',[teacher]);
     const call = async (req: object) => (await db.query<{ result: {
-      token?: string; actions?: string[]; name?: string; saved?: boolean; removed?: boolean; error?: string; recorded_at?: string; gesture?: string;
+      token?: string; actions?: string[]; name?: string; saved?: boolean; removed?: boolean; error?: string; recorded_at?: string; direction?: string;
     } }>('select public.teacher_clock_face($1) as result', [JSON.stringify(req)])).rows[0].result;
     await signIn(supervisor, 'authenticated');
     await assert.rejects(call({ op: 'start' }), { code: '42501' });
@@ -73,18 +66,34 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     await assert.rejects(revoke(), {code:'42501'});
     assert.equal((await call({...enroll, teacher:supervisor})).error,'invalid');
     const vector = (x = 0) => [1,x,...Array(126).fill(0)];
-    async function scan(request: object = { op:'start' }, x=0, still=false) {
-      const { token, gesture } = await call(request);
-      return call({ op:'scan', token, first:vector(x), motion:vector(x+(still?0:0.025)), sample:vector(x),
-        before:0.3, after:0.3, closed:0, rest:0, change:0.4, ...(gesture==='double' && {middle:vector(x),again:vector(x+0.026),between:0.03,second:0.35}) });
+    const passive = (token?: string,x=0) => ({op:'scan',token,first:vector(x),motion:vector(x+0.025),
+      sample:vector(x+0.002),angles:[0,0,0],residuals:[5,6],scores:[0.93,0.99,0.98]});
+    async function scan(request: object = { op:'start' }, x=0) {
+      return call(passive((await call(request)).token,x));
     }
-    const incomplete = await call(enroll);
-    await db.exec('reset role');
-    await db.query("update teacher_clock_private.face_sessions set gesture='double' where token=$1",[incomplete.token]);
+    const fresh = async () => passive((await call(enroll)).token);
+    assert.equal((await call({...await fresh(),scores:[0.05,0.1,0.04]})).error,'spoof');
+    assert.equal((await call({...await fresh(),scores:[1,null,1]})).error,'invalid');
+    assert.equal((await call({...await fresh(),scores:undefined})).error,'invalid');
+    assert.equal((await call({...await fresh(),motion:vector(),sample:vector()})).error,'spoof');
+    const flat = await call({...await fresh(),residuals:[0.7,0.4]});
+    assert.ok(flat.direction && !flat.saved);
+    const doubtful = async () => {
+      const proof = {...await fresh(),scores:[0.68,0.65,0.8]};
+      const reply = await call(proof);
+      assert.ok(reply.direction==='left' || reply.direction==='right');
+      assert.equal(reply.saved,undefined);
+      assert.equal((await call(proof)).error,'expired');
+      const sign = reply.direction==='right'?1:-1;
+      return {...proof,token:reply.token, first:proof.sample, motion:vector(0.12),sample:vector(0.003),angles:[0,0.21*sign,0]};
+    };
+    const wrong = await doubtful();
+    assert.equal((await call({...wrong,angles:[0,-wrong.angles[1],0]})).error,'uncertain');
+    assert.equal((await call({...await doubtful(),first:vector(0.03)})).error,'uncertain');
+    assert.equal((await call(await doubtful())).saved,true);
+    await signIn(director,'authenticated');
+    await revoke();
     await signIn(kiosk,'qtub_clock_kiosk');
-    assert.equal((await call({op:'scan',token:incomplete.token,first:vector(),motion:vector(0.025),sample:vector(),
-      before:0.3,after:0.3,closed:0,rest:0,change:0.4})).error,'uncertain');
-    assert.equal((await scan(enroll,0,true)).error,'uncertain');
     const racing = await call(enroll);
     assert.ok((await scan(enroll)).saved);
     assert.equal((await call({op:'scan',token:racing.token})).error,'expired');
@@ -99,12 +108,12 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     assert.deepEqual((await revoke()).rows,[{removed:true}]);
     await signIn(kiosk,'qtub_clock_kiosk');
     assert.ok((await scan(enroll,0.02)).saved);
-    assert.equal((await call({op:'punch', token:stale.token, action:'arrive',sample:vector()})).error,'expired');
+    assert.equal((await call({op:'punch',live:0.97, token:stale.token, action:'arrive',sample:vector()})).error,'expired');
     const expired = await scan();
     await db.exec('reset role');
     await db.query("update teacher_clock_private.face_sessions set issued=now()-interval '12 seconds' where token=$1",[expired.token]);
     await signIn(kiosk,'qtub_clock_kiosk');
-    assert.equal((await call({op:'punch', token:expired.token, action:'arrive',sample:vector()})).error,'expired');
+    assert.equal((await call({op:'punch',live:0.97, token:expired.token, action:'arrive',sample:vector()})).error,'expired');
     assert.equal((await scan({...enroll, teacher:director})).error,'uncertain');
     assert.ok((await scan({...enroll, teacher:director},0.7)).saved);
     assert.equal((await scan(undefined,0.36)).error,'uncertain');
@@ -112,10 +121,14 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     const identified = await scan();
     assert.equal(identified.name,'Teacher');
     assert.deepEqual(Object.keys(identified).sort(),['actions','name','token']);
-    const punch = (token?: string, action='arrive', x=0) => call({op:'punch', token, action, sample:vector(x),teacher:director});
+    const punch = (token?: string, action='arrive', x=0) => call({op:'punch',live:0.97, token, action, sample:vector(x),teacher:director});
+    assert.equal((await call({op:'punch',token:(await scan()).token,action:'arrive',sample:vector(),live:0.02})).error,'spoof');
     assert.equal((await punch(identified.token,'arrive',0.7)).error,'uncertain');
     assert.equal((await punch(identified.token)).error,'expired');
     assert.equal((await punch((await call({op:'start'})).token)).error,'expired');
+    // Start a new test minute after the malformed requests and replay cases.
+    await db.exec("reset role; update teacher_clock_private.attempts set window_start=now()-interval '61 seconds' where bucket='face'");
+    await signIn(kiosk,'qtub_clock_kiosk');
     for (const action of ['arrive','break_start','break_end','depart']) {
       const { token, actions } = await scan();
       assert.deepEqual(actions,action==='break_start' ? ['break_start','depart'] : [action]);

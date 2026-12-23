@@ -68,6 +68,8 @@ create table if not exists teacher_clock_private.face_sessions (
   gesture text not null,
   issued timestamptz not null default clock_timestamp()
 );
+-- One-way binding to the last frame only while a second check is pending.
+alter table teacher_clock_private.face_sessions add column if not exists probe_hash bytea;
 alter table teacher_clock_private.faces enable row level security;
 alter table teacher_clock_private.face_sessions enable row level security;
 revoke all on all tables in schema teacher_clock_private from public, anon, authenticated, qtub_clock_kiosk;
@@ -77,22 +79,7 @@ returns double precision language sql immutable strict set search_path = '' as $
   select sqrt(sum((x-y)::double precision ^ 2)) from unnest(a,b) as pair(x,y)
 $$;
 
--- Validate opening and return to rest on both lip contours. Older clients
--- without outer contour measurements still have to meet the original thresholds.
-create or replace function teacher_clock_private.mouth_cycle(
-  initial_gap numeric, peak numeric, final_gap numeric,
-  outer_start numeric, outer_peak numeric, outer_end numeric
-) returns boolean language sql immutable set search_path = '' as $$
-  select initial_gap between 0 and 0.16 and final_gap between 0 and 0.16
-    and peak between 0.085 and 1 and peak-final_gap >= 0.04
-    and case when outer_start is null and outer_peak is null and outer_end is null
-      then peak >= 0.22 and peak-initial_gap >= 0.15 and peak-final_gap >= 0.06
-      else peak-initial_gap >= 0.05 and outer_start between 0 and 2 and outer_end between 0 and 2
-        and outer_peak between 0 and 2 and outer_peak-outer_start >= 0.06 and outer_peak-outer_end >= 0.045
-    end
-$$;
-revoke all on function teacher_clock_private.mouth_cycle(numeric,numeric,numeric,numeric,numeric,numeric)
-  from public,anon,authenticated,qtub_clock_kiosk;
+drop function if exists teacher_clock_private.mouth_cycle(numeric,numeric,numeric,numeric,numeric,numeric);
 
 -- Single kiosk-only endpoint. No client-supplied identity for recognition or punch.
 create or replace function public.teacher_clock_face(req jsonb)
@@ -105,8 +92,10 @@ declare
   sample real[];
   first_frame real[];
   motion real[];
-  middle_frame real[];
-  second_motion real[];
+  confidence real[];
+  angles real[];
+  direction integer;
+  step_up boolean := false;
   best uuid;
   label text;
   actions text[];
@@ -137,9 +126,9 @@ begin
       end if;
     end if;
     insert into face_sessions(owner_id,phase,profile,gesture)
-      values(auth.uid(),op,target,case when random()<0.5 then 'double' else 'mouth' end)
+      values(auth.uid(),op,target,'passive')
       returning * into ticket;
-    return jsonb_build_object('token',ticket.token,'gesture',ticket.gesture);
+    return jsonb_build_object('token',ticket.token);
   end if;
 
   delete from face_sessions where token=(req->>'token')::uuid and owner_id=auth.uid() returning * into ticket;
@@ -147,38 +136,63 @@ begin
     or stamp-ticket.issued > (case when op='punch' then interval '10 seconds' else interval '35 seconds' end)
     then return '{"error":"expired"}'; end if;
 
-  -- Require closed / open / closed, once or twice as requested by the server.
-  if op='scan' and not coalesce(
-    (req->>'before')::real between 0.14 and 0.65 and (req->>'after')::real between 0.14 and 0.65
-    and mouth_cycle((req->>'closed')::numeric,(req->>'change')::numeric,
-      (case ticket.gesture when 'double' then req->>'between' else req->>'rest' end)::numeric,
-      (req->>'outerStart')::numeric,(req->>'outerOpen')::numeric,
-      (case ticket.gesture when 'double' then req->>'outerMiddle' else req->>'outerEnd' end)::numeric)
-    and (ticket.gesture='mouth' or (ticket.gesture='double' and mouth_cycle(
-      (req->>'between')::numeric,(req->>'second')::numeric,(req->>'rest')::numeric,
-      (req->>'outerMiddle')::numeric,(req->>'outerSecond')::numeric,(req->>'outerEnd')::numeric))),false)
-    then return '{"error":"uncertain"}'; end if;
+  -- The controlled kiosk evaluates three fresh RGB crops locally. No pixels are sent.
+  if op='scan' then
+    if ticket.gesture not in ('passive','left','right') then return '{"error":"expired"}'; end if;
+    if jsonb_typeof(req->'scores') is distinct from 'array' or jsonb_typeof(req->'angles') is distinct from 'array'
+      then return '{"error":"invalid"}'; end if;
+    if jsonb_array_length(req->'scores')<>3 or jsonb_array_length(req->'angles')<>3
+      or exists(select from jsonb_array_elements((req->'scores') || (req->'angles')) as t(v)
+        where jsonb_typeof(v)<>'number') then return '{"error":"invalid"}'; end if;
+    select array_agg(v::real order by i) into confidence from jsonb_array_elements_text(req->'scores') with ordinality as e(v,i);
+    select array_agg(v::real order by i) into angles from jsonb_array_elements_text(req->'angles') with ordinality as e(v,i);
+    if exists(select from unnest(confidence) v where v not between 0.10 and 1)
+      or (select avg(v) from unnest(confidence) v)<0.35 then return '{"error":"spoof"}'; end if;
+    if ticket.gesture='passive' then
+      if exists(select from unnest(angles) v where abs(v)>0.18) then return '{"error":"uncertain"}'; end if;
+      -- A high classifier score alone cannot clear a flat, translated image.
+      if jsonb_typeof(req->'residuals') is distinct from 'array' then return '{"error":"invalid"}'; end if;
+      if jsonb_array_length(req->'residuals')<>2 or exists (
+        select from jsonb_array_elements(req->'residuals') as t(v)
+        where jsonb_typeof(v)<>'number' or v::text::real not between 0 and 30
+      ) then return '{"error":"invalid"}'; end if;
+      step_up := (select min(v)<0.75 or avg(v)<0.90 from unnest(confidence) v)
+        or least((req->'residuals'->>0)::real,(req->'residuals'->>1)::real)<3.5;
+    else
+      direction := case ticket.gesture when 'right' then 1 else -1 end;
+      if stamp-ticket.issued>interval '18 seconds' or ticket.probe_hash is null
+        or ticket.probe_hash is distinct from digest((req->'first')::text,'sha256')
+        or abs(angles[1])>0.18 or abs(angles[2])>0.65 or abs(angles[3])>0.15
+        or direction*angles[2]<0.10 or direction*(angles[2]-angles[1])<0.13
+        or direction*(angles[2]-angles[3])<0.10 or abs(angles[3]-angles[1])>0.075
+        then return '{"error":"uncertain"}'; end if;
+    end if;
+  elsif jsonb_typeof(req->'live') is distinct from 'number' or (req->>'live')::real not between 0.35 and 1 then
+    return '{"error":"spoof"}';
+  end if;
 
-  foreach err in array (case when op='punch' then array['sample']
-    when ticket.gesture='double' then array['first','motion','middle','again','sample']
-    else array['first','motion','sample'] end) loop
+  foreach err in array (case when op='punch' then array['sample'] else array['first','motion','sample'] end) loop
     if jsonb_typeof(req->err) is distinct from 'array' or jsonb_array_length(req->err)<>128
       then return '{"error":"uncertain"}'; end if;
     select array_agg(v::real order by i) into sample from jsonb_array_elements_text(req->err) with ordinality as e(v,i);
     if exists(select from unnest(sample) v where v is null or abs(v)>2)
       or (select sum(v*v) from unnest(sample) v) not between 0.5 and 4 then return '{"error":"uncertain"}'; end if;
-    if err='first' then first_frame:=sample; elsif err='motion' then motion:=sample;
-    elsif err='middle' then middle_frame:=sample; elsif err='again' then second_motion:=sample; end if;
+    if err='first' then first_frame:=sample; elsif err='motion' then motion:=sample; end if;
   end loop;
-  if op='scan' and (distance(first_frame,sample)>0.38 or distance(motion,sample)>0.45
-    or distance(first_frame,motion)>0.45 or distance(first_frame,motion)<0.005)
-    then return '{"error":"uncertain"}'; end if;
-
-  if op='scan' and ticket.gesture='double' and (
-    distance(middle_frame,first_frame)>0.38 or distance(middle_frame,sample)>0.38
-    or distance(second_motion,first_frame)>0.45 or distance(second_motion,sample)>0.45
-    or distance(second_motion,middle_frame) not between 0.005 and 0.45)
-    then return '{"error":"uncertain"}'; end if;
+  if op='scan' then
+    if distance(first_frame,sample)>0.38 or distance(motion,sample)>0.45 or distance(first_frame,motion)>0.45
+      then return '{"error":"uncertain"}'; end if;
+    if greatest(distance(first_frame,motion),distance(first_frame,sample),distance(motion,sample))<0.001
+      then return '{"error":"spoof"}'; end if;
+    if ticket.gesture='passive' and (step_up or distance(first_frame,motion)<0.005 or distance(motion,sample)<0.005) then
+      insert into face_sessions(owner_id,phase,profile,gesture,probe_hash)
+        values(auth.uid(),ticket.phase,ticket.profile,case when random()<0.5 then 'left' else 'right' end,
+          digest((req->'sample')::text,'sha256')) returning * into ticket;
+      return jsonb_build_object('token',ticket.token,'direction',ticket.gesture);
+    end if;
+    if ticket.gesture<>'passive' and least(distance(first_frame,motion),distance(motion,sample))<0.015
+      then return '{"error":"uncertain"}'; end if;
+  end if;
 
   if ticket.phase='enroll' then
     if not exists(select from public.teacher_profiles where id=ticket.profile and role in ('teacher','super_admin'))
