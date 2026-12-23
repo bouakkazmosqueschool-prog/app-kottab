@@ -7,6 +7,38 @@ import { clockDay, clockTime } from '../lib/teacherClock';
 import { clockMonthDays, summarizeClockMonth, type ClockRow } from '../lib/teacherClockMonthly';
 import { supabase } from '../lib/supabaseClient';
 
+import { useAuthStore } from '../store/authStore';
+
+function RevokeFace({ rows }: { rows: ClockRow[] }) {
+  const [selected, setSelected] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const teacher = rows.find(row => row.teacher_id === selected);
+  async function revoke() {
+    if (!teacher || busy || !window.confirm('حذف مرجع الوجه للأستاذ ' + teacher.name + '؟ سيبقى سجل الحضور محفوظًا.')) return;
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.rpc('teacher_clock_revoke_face', { p_teacher: teacher.teacher_id });
+      if (error) throw error;
+      setSelected('');
+      setStatus(data ? 'تم حذف المرجع. يمكن الآن التسجيل من جديد بموافقة الأستاذ.' : 'لا يوجد مرجع مسجّل لهذا الأستاذ.');
+    } catch {
+      setStatus('تعذّر تأكيد الحذف. تحقّق من الاتصال وصلاحيات الحساب.');
+    } finally { setBusy(false); }
+  }
+  return <details className="no-print text-sm text-ink-soft">
+    <summary className="cursor-pointer">حذف بصمة الوجه</summary>
+    <div className="mt-3 flex flex-wrap items-center gap-3">
+      <Select aria-label="الأستاذ" value={selected} disabled={busy} onChange={e => { setStatus(''); setSelected(e.target.value); }}>
+        <option value="">اختر الأستاذ</option>
+        {rows.map(row => <option key={row.teacher_id} value={row.teacher_id}>{row.name}</option>)}
+      </Select>
+      <Button variant="danger" disabled={!teacher || busy} onClick={() => void revoke()}>حذف مرجع الوجه</Button>
+      <p role="status">{status}</p>
+    </div>
+  </details>;
+}
+
 const monthNames = [
   'يناير', 'فبراير', 'مارس', 'أبريل', 'ماي', 'يونيو',
   'يوليوز', 'غشت', 'شتنبر', 'أكتوبر', 'نونبر', 'دجنبر',
@@ -121,6 +153,7 @@ function MonthlyReport() {
 }
 
 function DailyReport({ day, setDay }: { day: string; setDay: (day: string) => void }) {
+  const director = useAuthStore(state => state.session?.role === 'super_admin');
   const [report, setReport] = useState<{ day: string; rows: ClockRow[]; error: boolean } | null>(null);
 
   useEffect(() => {
@@ -147,6 +180,7 @@ function DailyReport({ day, setDay }: { day: string; setDay: (day: string) => vo
             <PunchCells row={row} />
           </tr>)}
         </ReportTable>
+        {director && <RevokeFace rows={current.rows} />}
       </>}
   </>;
 }

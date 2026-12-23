@@ -50,9 +50,7 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     const face = await readFile(new URL('../supabase/teacher-clock-face.sql', import.meta.url), 'utf8');
     await db.exec(face);
     await db.exec(face);
-    const manager = 'synthetic-manager-password';
-    await signIn(director, 'service_role');
-    await db.query('select public.teacher_clock_manager($1)', [manager]);
+    const revoke = () => db.query('select public.teacher_clock_revoke_face($1) as removed',[teacher]);
     const call = async (req: object) => (await db.query<{ result: {
       token?: string; name?: string; saved?: boolean; removed?: boolean; error?: string; recorded_at?: string; gesture?: string;
     } }>('select public.teacher_clock_face($1) as result', [JSON.stringify(req)])).rows[0].result;
@@ -61,11 +59,11 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     await signIn(kiosk, 'qtub_clock_kiosk');
     await assert.rejects(db.query('select * from teacher_clock_private.faces'), { code: '42501' });
     await assert.rejects(db.query("select public.teacher_clock_punch($1,'1234','arrive')",[teacher]), { code: '42883' });
-    await assert.rejects(db.query("select public.teacher_clock_manager('unauthorized')"), { code: '42501' });
+    await assert.rejects(db.query("select public.teacher_clock_manager('unauthorized')"), { code: '42883' });
     assert.equal((await db.query('select * from public.teacher_clock_roster()')).rows.length, 2);
-    const enroll = { op:'enroll', teacher, manager, consent:true };
+    const enroll = { op:'enroll', teacher, consent:true };
     assert.equal((await call({...enroll, consent:false})).error,'consent');
-    assert.equal((await call({...enroll, manager:'wrong'})).error,'invalid');
+    await assert.rejects(revoke(), {code:'42501'});
     assert.equal((await call({...enroll, teacher:supervisor})).error,'invalid');
     const vector = (x = 0) => [1,x,...Array(126).fill(0)];
     async function scan(request: object = { op:'start' }, x=0, still=false) {
@@ -74,8 +72,19 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
         before:0.3, after:0.3, closed:0, rest:0, change:gesture==='eyes'?0.1:0.4 });
     }
     assert.equal((await scan(enroll,0,true)).error,'uncertain');
+    const racing = await call(enroll);
     assert.ok((await scan(enroll)).saved);
+    assert.equal((await call({op:'scan',token:racing.token})).error,'expired');
+    assert.equal((await call(enroll)).error,'registered');
+    assert.equal((await call({...enroll,manager:'obsolete'})).error,'registered');
     const stale = await scan();
+    await signIn(supervisor,'authenticated');
+    await assert.rejects(revoke(), {code:'42501'});
+    await signIn(teacher,'authenticated');
+    await assert.rejects(revoke(), {code:'42501'});
+    await signIn(director,'authenticated');
+    assert.deepEqual((await revoke()).rows,[{removed:true}]);
+    await signIn(kiosk,'qtub_clock_kiosk');
     assert.ok((await scan(enroll,0.02)).saved);
     assert.equal((await call({op:'punch', token:stale.token, action:'arrive',sample:vector()})).error,'expired');
     const expired = await scan();
@@ -102,7 +111,10 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     }
     const pending = await scan();
     assert.equal((await call({...enroll,op:'remove',manager:'bad'})).error,'invalid');
-    assert.ok((await call({...enroll,op:'remove'})).removed);
+    assert.equal((await call({...enroll,op:'remove'})).error,'invalid');
+    await signIn(director,'authenticated');
+    assert.deepEqual((await revoke()).rows,[{removed:true}]);
+    await signIn(kiosk,'qtub_clock_kiosk');
     assert.equal((await punch(pending.token)).error,'expired');
     assert.equal((await scan()).error,'uncertain');
     await signIn(supervisor,'authenticated');

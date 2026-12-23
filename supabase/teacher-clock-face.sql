@@ -51,10 +51,9 @@ end;
 $$;
 
 
-create table if not exists teacher_clock_private.face_manager (
-  singleton boolean primary key default true check (singleton),
-  secret_hash text not null
-);
+-- Retire only the obsolete enrollment secret. Existing faces and days stay intact.
+drop function if exists public.teacher_clock_manager(text);
+drop table if exists teacher_clock_private.face_manager;
 create table if not exists teacher_clock_private.faces (
   teacher_id uuid primary key references public.teacher_profiles(id) on delete cascade,
   descriptor real[] not null check (cardinality(descriptor)=128),
@@ -69,7 +68,6 @@ create table if not exists teacher_clock_private.face_sessions (
   gesture text not null,
   issued timestamptz not null default clock_timestamp()
 );
-alter table teacher_clock_private.face_manager enable row level security;
 alter table teacher_clock_private.faces enable row level security;
 alter table teacher_clock_private.face_sessions enable row level security;
 revoke all on all tables in schema teacher_clock_private from public, anon, authenticated, qtub_clock_kiosk;
@@ -96,13 +94,13 @@ declare
   stamp timestamptz;
 begin
   if not is_kiosk() then raise insufficient_privilege; end if;
-  if op is null or op not in ('start','enroll','remove','scan','punch') or octet_length(req::text)>24000 then
+  if op is null or op not in ('start','enroll','scan','punch') or octet_length(req::text)>24000 then
     return '{"error":"invalid"}';
   end if;
   perform pg_advisory_xact_lock(730247193);
   stamp := clock_timestamp();
   delete from face_sessions where issued < stamp - interval '40 seconds';
-  if op in ('start','enroll','remove') then
+  if op in ('start','enroll') then
     insert into attempts(bucket,window_start,failures) values ('face',stamp,1)
       on conflict(bucket) do update set
         failures = case when attempts.window_start < stamp - interval '1 minute' then 1 else attempts.failures+1 end,
@@ -114,13 +112,8 @@ begin
         return '{"error":"invalid"}';
       end if;
       if op='enroll' and req->'consent' is distinct from 'true'::jsonb then return '{"error":"consent"}'; end if;
-      if not exists (select from face_manager where secret_hash=crypt(req->>'manager',secret_hash)) then
-        return '{"error":"invalid"}';
-      end if;
-      delete from face_sessions where profile=target;
-      if op='remove' then
-        delete from faces where teacher_id=target;
-        return '{"removed":true}';
+      if exists (select from faces where teacher_id=target) then
+        return '{"error":"registered"}';
       end if;
     end if;
     insert into face_sessions(owner_id,phase,profile,gesture)
@@ -161,7 +154,8 @@ begin
       then return '{"error":"uncertain"}'; end if;
     delete from face_sessions where profile=ticket.profile;
     insert into faces(teacher_id,descriptor) values(ticket.profile,sample)
-      on conflict(teacher_id) do update set descriptor=excluded.descriptor, consent_at=excluded.consent_at, model=excluded.model;
+      on conflict(teacher_id) do nothing;
+    if not found then return '{"error":"registered"}'; end if;
     return '{"saved":true}';
   end if;
 
@@ -187,18 +181,21 @@ grant execute on function public.teacher_clock_face(jsonb) to qtub_clock_kiosk;
 revoke all on function teacher_clock_private.record_action(uuid,text), teacher_clock_private.distance(real[],real[])
   from public, anon, authenticated, qtub_clock_kiosk;
 
-create or replace function public.teacher_clock_manager(secret text)
-returns void language plpgsql security definer set search_path = pg_catalog, extensions, pg_temp as $$
+-- Revocation requires the authenticated director, never a kiosk session.
+create or replace function public.teacher_clock_revoke_face(p_teacher uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
 begin
-  if auth.role() is distinct from 'service_role' then raise insufficient_privilege; end if;
-  if secret is null or octet_length(secret) not between 16 and 72 then raise invalid_parameter_value; end if;
+  if auth.role() is distinct from 'authenticated' or not exists (
+    select from public.teacher_profiles p join auth.users u on u.id=p.id
+    where p.id=auth.uid() and p.role='super_admin' and lower(u.email)='abdelhaq.fadli@kottab.local'
+  ) then raise insufficient_privilege; end if;
   perform pg_advisory_xact_lock(730247193);
-  delete from teacher_clock_private.face_sessions where phase='enroll';
-  insert into teacher_clock_private.face_manager(secret_hash) values(crypt(secret,gen_salt('bf',10)))
-    on conflict(singleton) do update set secret_hash=excluded.secret_hash;
+  delete from teacher_clock_private.face_sessions where profile=p_teacher;
+  delete from teacher_clock_private.faces where teacher_id=p_teacher;
+  return found;
 end;
 $$;
-revoke all on function public.teacher_clock_manager(text) from public,anon,authenticated,qtub_clock_kiosk;
-grant execute on function public.teacher_clock_manager(text) to service_role;
+revoke all on function public.teacher_clock_revoke_face(uuid) from public,anon,qtub_clock_kiosk,service_role;
+grant execute on function public.teacher_clock_revoke_face(uuid) to authenticated;
 notify pgrst, 'reload schema';
 commit;
