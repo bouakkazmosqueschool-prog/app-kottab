@@ -133,7 +133,7 @@ begin
 
   delete from face_sessions where token=(req->>'token')::uuid and owner_id=auth.uid() returning * into ticket;
   if not found or (op='punch') <> (ticket.phase='confirmed')
-    or stamp-ticket.issued > (case when op='punch' then interval '10 seconds' else interval '35 seconds' end)
+    or stamp-ticket.issued > (case when op='punch' then interval '20 seconds' else interval '40 seconds' end)
     then return '{"error":"expired"}'; end if;
 
   -- The controlled kiosk evaluates three fresh RGB crops locally. No pixels are sent.
@@ -160,7 +160,7 @@ begin
         or least((req->'residuals'->>0)::real,(req->'residuals'->>1)::real)<3.5;
     else
       direction := case ticket.gesture when 'right' then 1 else -1 end;
-      if stamp-ticket.issued>interval '18 seconds' or ticket.probe_hash is null
+      if stamp-ticket.issued>interval '28 seconds' or ticket.probe_hash is null
         or ticket.probe_hash is distinct from digest((req->'first')::text,'sha256')
         or abs(angles[1])>0.18 or abs(angles[2])>0.65 or abs(angles[3])>0.15
         or direction*angles[2]<0.10 or direction*(angles[2]-angles[1])<0.13

@@ -111,7 +111,7 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     assert.equal((await call({op:'punch',live:0.97, token:stale.token, action:'arrive',sample:vector()})).error,'expired');
     const expired = await scan();
     await db.exec('reset role');
-    await db.query("update teacher_clock_private.face_sessions set issued=now()-interval '12 seconds' where token=$1",[expired.token]);
+    await db.query("update teacher_clock_private.face_sessions set issued=now()-interval '21 seconds' where token=$1",[expired.token]);
     await signIn(kiosk,'qtub_clock_kiosk');
     assert.equal((await call({op:'punch',live:0.97, token:expired.token, action:'arrive',sample:vector()})).error,'expired');
     assert.equal((await scan({...enroll, teacher:director})).error,'uncertain');

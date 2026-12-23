@@ -17,7 +17,10 @@ const messages: Record<string,string> = {
   stalled: 'توقفت صورة الكاميرا. أغلق التطبيقات التي تستخدمها ثم أعد المحاولة.',
   slowCamera: 'تعذّرت معالجة الصورة في الوقت المحدد. أغلق التطبيقات الأخرى ثم أعد المحاولة.',
   step: 'لم يكتمل المسح. تأكّد من الإضاءة واثبت عند كل حركة حتى تتغيّر التعليمات.',
-  expired: 'انتهت المهلة. أعد المسح من البداية.',
+  expired: 'انتهت صلاحية المسح قبل تأكيد الهوية. اضغط على إعادة المحاولة.',
+  turnTimeout: 'لم يكتمل التحقّق الإضافي. أدر رأسك في الاتجاه المطلوب ثم انظر إلى الكاميرا.',
+  choiceTimeout: 'لم تختر عملية في الوقت المحدّد. لم يُسجَّل أي توقيت.',
+  confirmTimeout: 'تعذّر تأكيد حضورك قبل الحفظ. أعد المسح وابقَ أمام الكاميرا.',
   model: 'تعذّر تحميل ملفات التعرّف. تحقّق من الاتصال.',
   camera: 'تعذّر فتح الكاميرا. اسمح باستخدامها وتأكد من اتصالها.',
   multiple: 'ظهر أكثر من وجه. قف وحدك أمام الكاميرا.',
@@ -70,13 +73,13 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
   const current = useRef<AbortController | null>(null);
   const choice = useRef<ClockAction | null>(null);
 
-  function reset(message = '', problem = '') {
+  function reset(message = '', problem = '', keepError = false) {
     current.current?.abort();
     current.current = null;
     choice.current = null;
     setFrame(null);
     setTeacher(''); setConsent(false);
-    setActions([]); setBusy(false); setName(''); setHint(message); setError(problem);
+    setActions([]); setBusy(false); setName(''); setHint(message); if (!keepError) setError(problem);
   }
 
   useEffect(() => {
@@ -84,7 +87,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
     // Preload local weights only. The camera remains off until the user starts.
     void import('../lib/faceCamera').then(model => model.loadModels()).catch(() => {});
     const controller = new AbortController();
-    function hide() { if (document.hidden) reset(); }
+    function hide() { if (document.hidden) reset('', '', true); }
     document.addEventListener('visibilitychange', hide);
     window.addEventListener('pagehide', hide);
     if (enroll) void supabase.rpc('teacher_clock_roster').abortSignal(controller.signal).then(({ data, error }) => {
@@ -120,9 +123,11 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
     const screen = video.current;
     let stream: MediaStream | undefined;
     let timer: ReturnType<typeof setTimeout>;
-    const deadline = (ms: number, code = 'expired') => {
+    const deadline = (ms: number, code: string) => {
       clearTimeout(timer);
-      timer = setTimeout(() => reset('', messages[code]), ms);
+      timer = setTimeout(() => {
+        if (current.current === controller) reset('', messages[code]);
+      }, ms);
     };
     signal.addEventListener('abort', () => {
       clearTimeout(timer);
@@ -131,7 +136,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
     });
     setBusy(true); setError(''); setConsent(false); setTeacher('');
     setHint('جارٍ التحقّق…');
-    deadline(45000);
+    deadline(45000,'camera');
     try {
       setHint('اسمح باستخدام الكاميرا وانتظر تحميل النموذج…');
       try {
@@ -141,40 +146,59 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
         screen.srcObject = stream;
         await screen.play();
       } catch { throw new Error('camera'); }
+      signal.throwIfAborted();
+      deadline(90000,'model');
+      setHint('جارٍ تحميل ملفات التحقّق… قد يستغرق ذلك بعض الوقت في المرة الأولى');
       const model = await import('../lib/faceCamera');
       await model.loadModels();
       signal.throwIfAborted();
       const guide = (text: string) => { if (!signal.aborted) setHint(text); };
       const read = model.camera(screen,signal,guide,setFrame);
-      // Prepare the camera and ticket in parallel. Only subsequent frames prove presence.
-      deadline(15000,'slowCamera');
+      // Keep initial permission, downloads and cold inference outside the scan ticket.
+      deadline(20000,'slowCamera');
       setHint('جارٍ تحليل الصورة الأولى… ضع وجهك وسط الإطار');
-      const [ticket] = await Promise.all([
-        request(enroll ? { op:'enroll', teacher, consent } : {op:'start'}, signal),
-        read(),
-      ]);
+      await read();
       signal.throwIfAborted();
-      if (!ticket.token) throw new Error('network');
-      deadline(30000);
-      const proof = await model.passiveScan(read,guide);
-      let match = await request({op:'scan',token:ticket.token,...proof},signal);
-      if (match.direction) {
-        deadline(17000);
-        const additional = await model.headCheck(read,proof,match.direction,guide);
-        match = await request({op:'scan',token:match.token,...additional},signal);
+      let match: { name?: string; actions?: ClockAction[]; token?: string; direction?: string; saved?: boolean } = {};
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          deadline(12000,'network');
+          const ticket = await request(enroll ? { op:'enroll', teacher, consent } : {op:'start'}, signal);
+          if (!ticket.token) throw new Error('network');
+          deadline(16000,'step');
+          const proof = await model.passiveScan(read,guide);
+          deadline(12000,'network');
+          guide('جارٍ تأكيد الهوية… ابقَ أمام الكاميرا');
+          match = await request({op:'scan',token:ticket.token,...proof},signal);
+          if (match.direction) {
+            deadline(16000,'turnTimeout');
+            const additional = await model.headCheck(read,proof,match.direction,guide);
+            deadline(12000,'network');
+            guide('جارٍ تأكيد الهوية… ابقَ أمام الكاميرا');
+            match = await request({op:'scan',token:match.token,...additional},signal);
+          }
+          break;
+        } catch (cause) {
+          // Only retry an explicitly expired, pre-identification ticket. A new
+          // ticket needs all-new frames. Never retry an action or a lost response.
+          if (signal.aborted || attempt || !(cause instanceof Error) || cause.message !== 'expired') throw cause;
+          guide('جارٍ تجديد المسح… ابقَ أمام الكاميرا');
+        }
       }
       if (enroll && match.saved) return reset('تم حفظ مرجع الوجه بموافقة الأستاذ.');
       if (enroll || !match.name || !match.token) throw new Error('uncertain');
-      deadline(9000);
-      await read();
+      deadline(6000,'slowCamera');
+      if (!await read()) throw new Error('lost');
       const allowed = (Object.keys(CLOCK_ACTIONS) as ClockAction[]).filter(action =>
         match.actions === undefined || (Array.isArray(match.actions) && match.actions.includes(action)));
       if (!allowed.length) return reset('اكتمل تسجيل حضورك وانصرافك اليوم.');
+      deadline(9000,'choiceTimeout');
       setActions(allowed);
       setName(match.name);
       setHint(allowed.length === 1 ? 'ابقَ أمام الكاميرا واضغط للتأكيد' : 'ابقَ أمام الكاميرا واختر العملية');
       while (!choice.current) await read();
       // Capture a fresh frame after the deliberate choice, even if a read was in flight.
+      deadline(5000,'confirmTimeout');
       const final = await read(false,true);
       if (!final) throw new Error('lost');
       setName(''); setHint('جارٍ تسجيل التوقيت…');
@@ -183,7 +207,8 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       if (!result.recorded_at) throw new Error('network');
       reset('تم التسجيل بنجاح على الساعة ' + clockTime(result.recorded_at));
     } catch (cause) {
-      if (!signal.aborted) reset('',messages[cause instanceof Error ? cause.message : ''] ?? messages.network);
+      const code = cause instanceof Error ? cause.message : '';
+      if (!signal.aborted) reset('',messages[code === 'expired' && choice.current ? 'confirmTimeout' : code] ?? messages.network);
     }
   }
 
@@ -221,7 +246,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
             {enroll ? 'اختر اسمك ووافق على حفظ مرجع الوجه ثم ابدأ المسح.' :
               'المسح اختياري. قف وحدك وانظر إلى الكاميرا. قد يُطلب منك تحريك رأسك للتأكد. لا تُحفظ الصور ولا يُسجَّل الوقت إلا بعد اختيارك.'}
           </p>}
-          {error && <p role="alert" className="text-clay">{error}</p>}
+          {error && <p role="alert" className="rounded-xl bg-clay/10 px-4 py-3 text-center font-semibold text-clay">{error}</p>}
           <div role="status" className="text-center font-semibold text-teal">
             {name && <p className="text-xl">{name}</p>}{hint}
           </div>
