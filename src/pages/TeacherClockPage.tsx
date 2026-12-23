@@ -14,6 +14,7 @@ const messages: Record<string,string> = {
   slow: 'محاولات كثيرة. انتظر دقيقة ثم أعد المحاولة.',
   transition: 'هذا التوقيت مسجّل بالفعل أو لا يوافق ترتيب التسجيل.',
   stalled: 'توقفت صورة الكاميرا. أغلق التطبيقات التي تستخدمها ثم أعد المحاولة.',
+  slowCamera: 'تعذّرت معالجة الصورة في الوقت المحدد. أغلق التطبيقات الأخرى ثم أعد المحاولة.',
   step: 'لم يكتمل المسح. تأكّد من الإضاءة واثبت عند كل حركة حتى تتغيّر التعليمات.',
   expired: 'انتهت المهلة. أعد المسح من البداية.',
   model: 'تعذّر تحميل ملفات التعرّف. تحقّق من الاتصال.',
@@ -112,12 +113,17 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       const model = await import('../lib/faceCamera');
       await model.loadModels();
       signal.throwIfAborted();
-      setHint('جارٍ تجهيز المسح…');
+      const guide = (text: string) => { if (!signal.aborted) setHint(text); };
+      const read = model.camera(screen,signal,guide);
+      // Run the cold start outside the one-use ticket. All proof frames are fresh.
+      deadline(15000,'slowCamera');
+      setHint('جارٍ تحليل الصورة الأولى… ضع وجهك وسط الإطار');
+      await read();
+      signal.throwIfAborted();
+      deadline(12000,'network');
       const ticket = await request(enroll ? { op:'enroll', teacher, consent } : {op:'start'}, signal);
       if (!ticket.token) throw new Error('network');
       deadline(33000);
-      const guide = (text: string) => { if (!signal.aborted) setHint(text); };
-      const read = model.camera(screen,signal,guide);
       const proof = await model.challenge(read,ticket.gesture,guide);
       signal.throwIfAborted();
       setHint('ابقَ أمام الكاميرا…');

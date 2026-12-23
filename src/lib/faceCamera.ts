@@ -1,9 +1,25 @@
 import * as api from '@vladmandic/face-api';
 
-let loading: Promise<void[]> | undefined;
-export async function loadModels() {
-  loading ??= Promise.all([api.nets.tinyFaceDetector, api.nets.faceLandmark68Net, api.nets.faceRecognitionNet]
+// face-api bundles the JS backend, but its declarations omit the backend controls.
+const runtime = api.tf as typeof api.tf & {
+  setWasmPaths(path: string): void;
+  setBackend(name: string): Promise<boolean>;
+  ready(): Promise<void>;
+};
+async function initialize() {
+  // Avoid compiling WebGL shaders on the first live frame (especially software GL).
+  runtime.setWasmPaths('/clock-models/');
+  if (!await runtime.setBackend('wasm').catch(() => false)) {
+    if (!await runtime.setBackend('webgl').catch(() => false)) await runtime.setBackend('cpu');
+  }
+  await runtime.ready();
+  await Promise.all([api.nets.tinyFaceDetector, api.nets.faceLandmark68Net, api.nets.faceRecognitionNet]
     .map(net => net.loadFromUri('/clock-models')));
+}
+
+let loading: Promise<void> | undefined;
+export async function loadModels() {
+  loading ??= initialize();
   try { await loading; } catch { loading = undefined; throw new Error('model'); }
 }
 
