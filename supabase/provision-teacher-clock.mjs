@@ -1,22 +1,15 @@
-import { readFile } from 'node:fs/promises';
 import { createClient } from '@supabase/supabase-js';
 
-const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, QTUB_CLOCK_PASSWORD } = process.env;
-const pinsPath = process.argv[2];
-if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || (!QTUB_CLOCK_PASSWORD && !pinsPath)) {
-  throw new Error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, then supply QTUB_CLOCK_PASSWORD and/or a PIN file path.');
+const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, QTUB_CLOCK_PASSWORD, QTUB_FACE_MANAGER } = process.env;
+if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || (!QTUB_CLOCK_PASSWORD && !QTUB_FACE_MANAGER)) {
+  throw new Error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, then supply QTUB_CLOCK_PASSWORD and/or QTUB_FACE_MANAGER.');
 }
 if (QTUB_CLOCK_PASSWORD && QTUB_CLOCK_PASSWORD.length < 12) {
   throw new Error('Use a kiosk password of at least 12 characters.');
 }
 
-const pins = pinsPath ? JSON.parse(await readFile(pinsPath, 'utf8')) : [];
-if (!Array.isArray(pins) || pins.some((entry) => typeof entry?.email !== 'string'
-  || typeof entry.pin !== 'string' || !/^[0-9]{4}$/.test(entry.pin))
-  || new Set(pins.map(({ email }) => email.toLowerCase())).size !== pins.length
-  || new Set(pins.map(({ pin }) => pin)).size !== pins.length) {
-  throw new Error('The PIN file must contain distinct teacher emails and distinct four-digit PIN strings.');
-}
+if (QTUB_FACE_MANAGER && (Buffer.byteLength(QTUB_FACE_MANAGER) < 16 || Buffer.byteLength(QTUB_FACE_MANAGER) > 72
+  || QTUB_FACE_MANAGER === QTUB_CLOCK_PASSWORD)) throw new Error('Use a distinct management secret of 16–72 bytes.');
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -41,8 +34,8 @@ if (QTUB_CLOCK_PASSWORD) {
   console.log('Kiosk identity created.');
 }
 
-for (const [index, entry] of pins.entries()) {
-  const { error } = await supabase.rpc('teacher_clock_set_pin', { p_email: entry.email.trim(), p_pin: entry.pin });
-  if (error) throw new Error(`PIN provisioning failed for entry ${index + 1} (${error.code}).`);
+if (QTUB_FACE_MANAGER) {
+  const { error } = await supabase.rpc('teacher_clock_manager', { secret: QTUB_FACE_MANAGER });
+  if (error) throw new Error('Face management setup failed.');
+  console.log('Face management secret configured.');
 }
-console.log(`Configured PINs: ${pins.length}.`);

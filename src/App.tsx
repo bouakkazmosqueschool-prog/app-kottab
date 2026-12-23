@@ -34,7 +34,8 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="login" element={<LoginPage />} />
-        <Route path={CLOCK_PATH} element={<TeacherClockPage />} />
+        <Route path={CLOCK_PATH} element={<TeacherClockPage key="clock" />} />
+        <Route path={CLOCK_PATH + '/enroll'} element={<TeacherClockPage key="enroll" enroll />} />
         <Route path="public-student/:token" element={<PublicStudentPage />} />
         <Route element={<RequireAuth />}>
           <Route element={<AppLayout />}>

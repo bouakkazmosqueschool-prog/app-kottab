@@ -28,3 +28,7 @@ supabase/admin-push.local.sql
 *.njsproj
 *.sln
 *.sw?
+
+/public/clock-models/
+/supabase/.temp/
+/.wrangler/

@@ -1,0 +1,204 @@
+begin;
+select pg_advisory_xact_lock(730247193);
+
+-- Retire legacy APIs, including any previously granted access. Preserve historical rows.
+drop function if exists public.teacher_clock_punch(uuid,text,text);
+drop function if exists public.teacher_clock_set_pin(text,text);
+drop function if exists public.teacher_clock_seed_pins(jsonb);
+
+create or replace function public.teacher_clock_roster()
+returns table (id uuid, name text)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not teacher_clock_private.is_kiosk() then raise insufficient_privilege; end if;
+  return query select p.id,p.name from public.teacher_profiles p
+    where p.role in ('teacher','super_admin') order by p.name,p.id;
+end;
+$$;
+
+create or replace function teacher_clock_private.record_action(p_teacher uuid, p_action text)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  recorded_at timestamptz;
+  local_day date;
+begin
+  if p_action is null or p_action not in ('arrive','break_start','break_end','depart') then
+    return '{"error":"invalid"}';
+  end if;
+  perform pg_advisory_xact_lock(730247193);
+
+  recorded_at := clock_timestamp();
+  local_day := (recorded_at at time zone 'Africa/Casablanca')::date;
+  if p_action = 'arrive' then
+    insert into teacher_clock_private.days(teacher_id, day, arrived_at)
+      values (p_teacher, local_day, recorded_at) on conflict do nothing;
+  elsif p_action = 'break_start' then
+    update teacher_clock_private.days set break_started_at = recorded_at
+      where teacher_id = p_teacher and day = local_day and break_started_at is null
+        and departed_at is null and recorded_at > arrived_at;
+  elsif p_action = 'break_end' then
+    update teacher_clock_private.days set break_ended_at = recorded_at
+      where teacher_id = p_teacher and day = local_day and break_ended_at is null
+        and departed_at is null and recorded_at > break_started_at;
+  else
+    update teacher_clock_private.days set departed_at = recorded_at
+      where teacher_id = p_teacher and day = local_day and departed_at is null
+        and recorded_at > arrived_at and (break_started_at is null or recorded_at > break_ended_at);
+  end if;
+  if not found then return jsonb_build_object('error', 'transition'); end if;
+  return jsonb_build_object('recorded_at', recorded_at);
+end;
+$$;
+
+
+create table if not exists teacher_clock_private.face_manager (
+  singleton boolean primary key default true check (singleton),
+  secret_hash text not null
+);
+create table if not exists teacher_clock_private.faces (
+  teacher_id uuid primary key references public.teacher_profiles(id) on delete cascade,
+  descriptor real[] not null check (cardinality(descriptor)=128),
+  consent_at timestamptz not null default clock_timestamp(),
+  model text not null default 'face-api-1.7.15-v1'
+);
+create table if not exists teacher_clock_private.face_sessions (
+  token uuid primary key default gen_random_uuid(),
+  owner_id uuid not null,
+  phase text not null,
+  profile uuid references public.teacher_profiles(id) on delete cascade,
+  gesture text not null,
+  issued timestamptz not null default clock_timestamp()
+);
+alter table teacher_clock_private.face_manager enable row level security;
+alter table teacher_clock_private.faces enable row level security;
+alter table teacher_clock_private.face_sessions enable row level security;
+revoke all on all tables in schema teacher_clock_private from public, anon, authenticated, qtub_clock_kiosk;
+
+create or replace function teacher_clock_private.distance(a real[], b real[])
+returns double precision language sql immutable strict set search_path = '' as $$
+  select sqrt(sum((x-y)::double precision ^ 2)) from unnest(a,b) as pair(x,y)
+$$;
+
+-- Single kiosk-only endpoint. No client-supplied identity for recognition or punch.
+create or replace function public.teacher_clock_face(req jsonb)
+returns jsonb language plpgsql security definer set search_path = pg_catalog, teacher_clock_private, extensions, pg_temp as $$
+declare
+  op text := req->>'op';
+  target uuid;
+  ticket face_sessions%rowtype;
+  err text;
+  sample real[];
+  first_frame real[];
+  motion real[];
+  best uuid;
+  label text;
+  scores double precision[];
+  stamp timestamptz;
+begin
+  if not is_kiosk() then raise insufficient_privilege; end if;
+  if op is null or op not in ('start','enroll','remove','scan','punch') or octet_length(req::text)>24000 then
+    return '{"error":"invalid"}';
+  end if;
+  perform pg_advisory_xact_lock(730247193);
+  stamp := clock_timestamp();
+  delete from face_sessions where issued < stamp - interval '40 seconds';
+  if op in ('start','enroll','remove') then
+    insert into attempts(bucket,window_start,failures) values ('face',stamp,1)
+      on conflict(bucket) do update set
+        failures = case when attempts.window_start < stamp - interval '1 minute' then 1 else attempts.failures+1 end,
+        window_start = case when attempts.window_start < stamp - interval '1 minute' then stamp else attempts.window_start end;
+    if (select failures from attempts where bucket='face')>30 then return '{"error":"slow"}'; end if;
+    if op <> 'start' then
+      target := (req->>'teacher')::uuid;
+      if not exists(select from public.teacher_profiles where id=target and role in ('teacher','super_admin')) then
+        return '{"error":"invalid"}';
+      end if;
+      if op='enroll' and req->'consent' is distinct from 'true'::jsonb then return '{"error":"consent"}'; end if;
+      if not exists (select from face_manager where secret_hash=crypt(req->>'manager',secret_hash)) then
+        return '{"error":"invalid"}';
+      end if;
+      delete from face_sessions where profile=target;
+      if op='remove' then
+        delete from faces where teacher_id=target;
+        return '{"removed":true}';
+      end if;
+    end if;
+    insert into face_sessions(owner_id,phase,profile,gesture)
+      values(auth.uid(),op,target,case when random()<0.5 then 'eyes' else 'mouth' end)
+      returning * into ticket;
+    return jsonb_build_object('token',ticket.token,'gesture',ticket.gesture);
+  end if;
+
+  delete from face_sessions where token=(req->>'token')::uuid and owner_id=auth.uid() returning * into ticket;
+  if not found or (op='punch') <> (ticket.phase='confirmed')
+    or stamp-ticket.issued > (case when op='punch' then interval '10 seconds' else interval '35 seconds' end)
+    then return '{"error":"expired"}'; end if;
+
+  -- Open / requested gesture / open. Metrics are measured on the trusted kiosk.
+  if op='scan' and not coalesce(
+    (req->>'before')::real between 0.21 and 0.65 and (req->>'after')::real between 0.21 and 0.65
+    and (req->>'closed')::real between 0 and 0.09 and (req->>'rest')::real between 0 and 0.09
+    and case ticket.gesture when 'eyes' then (req->>'change')::real between 0 and 0.17
+      else (req->>'change')::real between 0.22 and 1 end,false)
+    then return '{"error":"uncertain"}'; end if;
+
+  foreach err in array (case when op='scan' then array['first','motion','sample'] else array['sample'] end) loop
+    if jsonb_typeof(req->err) is distinct from 'array' or jsonb_array_length(req->err)<>128
+      then return '{"error":"uncertain"}'; end if;
+    select array_agg(v::real order by i) into sample from jsonb_array_elements_text(req->err) with ordinality as e(v,i);
+    if exists(select from unnest(sample) v where v is null or abs(v)>2)
+      or (select sum(v*v) from unnest(sample) v) not between 0.5 and 4 then return '{"error":"uncertain"}'; end if;
+    if err='first' then first_frame:=sample; elsif err='motion' then motion:=sample; end if;
+  end loop;
+  if op='scan' and (distance(first_frame,sample)>0.38 or distance(motion,sample)>0.45
+    or distance(first_frame,motion)>0.45 or distance(first_frame,motion)<0.005)
+    then return '{"error":"uncertain"}'; end if;
+
+  if ticket.phase='enroll' then
+    if not exists(select from public.teacher_profiles where id=ticket.profile and role in ('teacher','super_admin'))
+      or exists(select from faces where teacher_id<>ticket.profile and least(distance(descriptor,sample),
+        distance(descriptor,first_frame),distance(descriptor,motion))<0.52)
+      then return '{"error":"uncertain"}'; end if;
+    delete from face_sessions where profile=ticket.profile;
+    insert into faces(teacher_id,descriptor) values(ticket.profile,sample)
+      on conflict(teacher_id) do update set descriptor=excluded.descriptor, consent_at=excluded.consent_at, model=excluded.model;
+    return '{"saved":true}';
+  end if;
+
+  select (array_agg(id order by d))[1], array_agg(d order by d) into best,scores from (
+    select p.id, distance(f.descriptor,sample) d from faces f join public.teacher_profiles p on p.id=f.teacher_id
+      where p.role in ('teacher','super_admin') and f.model='face-api-1.7.15-v1' order by d limit 2
+  ) ranked;
+  if best is null or scores[1]>0.43 or scores[2]-scores[1]<0.08 then return '{"error":"uncertain"}'; end if;
+  if op='punch' then
+    if best is distinct from ticket.profile then return '{"error":"uncertain"}'; end if;
+    return record_action(best,req->>'action');
+  end if;
+  if exists(select from faces where teacher_id=best and
+    (distance(descriptor,first_frame)>0.43 or distance(descriptor,motion)>0.49)) then return '{"error":"uncertain"}'; end if;
+  select name into label from public.teacher_profiles where id=best;
+  insert into face_sessions(owner_id,phase,profile,gesture) values(auth.uid(),'confirmed',best,ticket.gesture)
+    returning * into ticket;
+  return jsonb_build_object('token',ticket.token,'name',label);
+end;
+$$;
+revoke all on function public.teacher_clock_face(jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.teacher_clock_face(jsonb) to qtub_clock_kiosk;
+revoke all on function teacher_clock_private.record_action(uuid,text), teacher_clock_private.distance(real[],real[])
+  from public, anon, authenticated, qtub_clock_kiosk;
+
+create or replace function public.teacher_clock_manager(secret text)
+returns void language plpgsql security definer set search_path = pg_catalog, extensions, pg_temp as $$
+begin
+  if auth.role() is distinct from 'service_role' then raise insufficient_privilege; end if;
+  if secret is null or octet_length(secret) not between 16 and 72 then raise invalid_parameter_value; end if;
+  perform pg_advisory_xact_lock(730247193);
+  delete from teacher_clock_private.face_sessions where phase='enroll';
+  insert into teacher_clock_private.face_manager(secret_hash) values(crypt(secret,gen_salt('bf',10)))
+    on conflict(singleton) do update set secret_hash=excluded.secret_hash;
+end;
+$$;
+revoke all on function public.teacher_clock_manager(text) from public,anon,authenticated,qtub_clock_kiosk;
+grant execute on function public.teacher_clock_manager(text) to service_role;
+notify pgrst, 'reload schema';
+commit;

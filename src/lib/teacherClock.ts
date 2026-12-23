@@ -15,7 +15,3 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-d
 
 export const clockDay = (now = new Date()) => dateFormat.format(now);
 export const clockTime = (timestamp: string | null) => timestamp ? timeFormat.format(new Date(timestamp)) : '—';
-
-export function normalizeClockPin(pin: string) {
-  return pin.replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) % 16));
-}

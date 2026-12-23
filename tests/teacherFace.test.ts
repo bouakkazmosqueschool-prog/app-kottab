@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
+
+test('face-only kiosk, consent, identity continuity, revocation and shared clock history', async () => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  const kiosk = '00000000-0000-0000-0000-000000000001';
+  const teacher = '00000000-0000-0000-0000-000000000002';
+  const director = '00000000-0000-0000-0000-000000000003';
+  const supervisor = '00000000-0000-0000-0000-000000000004';
+  try {
+    await db.exec(`
+      create role anon;
+      create role authenticated;
+      create role service_role;
+      create role authenticator;
+      create role supabase_auth_admin;
+      create schema auth;
+      create table auth.users (id uuid primary key, email text not null, role text not null);
+      create function auth.uid() returns uuid language sql stable as
+        'select current_setting(''test.uid'', true)::uuid';
+      create function auth.role() returns text language sql stable as
+        'select current_setting(''test.role'', true)';
+      insert into auth.users values
+        ('${kiosk}', 'attendance-kiosk@kottab.local', 'qtub_clock_kiosk'),
+        ('${teacher}', 'teacher@kottab.local', 'authenticated'),
+        ('${director}', 'abdelhaq.fadli@kottab.local', 'authenticated'),
+        ('${supervisor}', 'ahmed.zemmouri@kottab.local', 'authenticated');
+      create table public.teacher_profiles (id uuid primary key references auth.users, name text, role text);
+      insert into public.teacher_profiles values
+        ('${teacher}', 'Teacher', 'teacher'), ('${director}', 'Director', 'super_admin'),
+        ('${supervisor}', 'Supervisor', 'supervisor');
+      create table public.students (id uuid primary key);
+      grant select on public.students to authenticated;
+      create function public.existing_report() returns integer language sql as 'select 1';
+      revoke execute on function public.existing_report() from public;
+      grant execute on function public.existing_report() to authenticated;
+    `);
+    const migration = await readFile(new URL('../supabase/add-teacher-clock.sql', import.meta.url), 'utf8');
+    await db.exec(migration);
+    await db.exec(migration);
+    await db.exec(await readFile(new URL('../supabase/teacher-clock-four-digit-pins.sql', import.meta.url), 'utf8'));
+    const signIn = async (id: string, role: string) => {
+      await db.exec('reset role');
+      await db.query("select set_config('test.uid', $1, false), set_config('test.role', $2, false)", [id, role]);
+      await db.exec(`set role ${role}`);
+    };
+    const face = await readFile(new URL('../supabase/teacher-clock-face.sql', import.meta.url), 'utf8');
+    await db.exec(face);
+    await db.exec(face);
+    const manager = 'synthetic-manager-password';
+    await signIn(director, 'service_role');
+    await db.query('select public.teacher_clock_manager($1)', [manager]);
+    const call = async (req: object) => (await db.query<{ result: {
+      token?: string; name?: string; saved?: boolean; removed?: boolean; error?: string; recorded_at?: string; gesture?: string;
+    } }>('select public.teacher_clock_face($1) as result', [JSON.stringify(req)])).rows[0].result;
+    await signIn(supervisor, 'authenticated');
+    await assert.rejects(call({ op: 'start' }), { code: '42501' });
+    await signIn(kiosk, 'qtub_clock_kiosk');
+    await assert.rejects(db.query('select * from teacher_clock_private.faces'), { code: '42501' });
+    await assert.rejects(db.query("select public.teacher_clock_punch($1,'1234','arrive')",[teacher]), { code: '42883' });
+    await assert.rejects(db.query("select public.teacher_clock_manager('unauthorized')"), { code: '42501' });
+    assert.equal((await db.query('select * from public.teacher_clock_roster()')).rows.length, 2);
+    const enroll = { op:'enroll', teacher, manager, consent:true };
+    assert.equal((await call({...enroll, consent:false})).error,'consent');
+    assert.equal((await call({...enroll, manager:'wrong'})).error,'invalid');
+    assert.equal((await call({...enroll, teacher:supervisor})).error,'invalid');
+    const vector = (x = 0) => [1,x,...Array(126).fill(0)];
+    async function scan(request: object = { op:'start' }, x=0, still=false) {
+      const { token, gesture } = await call(request);
+      return call({ op:'scan', token, first:vector(x), motion:vector(x+(still?0:0.025)), sample:vector(x),
+        before:0.3, after:0.3, closed:0, rest:0, change:gesture==='eyes'?0.1:0.4 });
+    }
+    assert.equal((await scan(enroll,0,true)).error,'uncertain');
+    assert.ok((await scan(enroll)).saved);
+    const stale = await scan();
+    assert.ok((await scan(enroll,0.02)).saved);
+    assert.equal((await call({op:'punch', token:stale.token, action:'arrive',sample:vector()})).error,'expired');
+    const expired = await scan();
+    await db.exec('reset role');
+    await db.query("update teacher_clock_private.face_sessions set issued=now()-interval '12 seconds' where token=$1",[expired.token]);
+    await signIn(kiosk,'qtub_clock_kiosk');
+    assert.equal((await call({op:'punch', token:expired.token, action:'arrive',sample:vector()})).error,'expired');
+    assert.equal((await scan({...enroll, teacher:director})).error,'uncertain');
+    assert.ok((await scan({...enroll, teacher:director},0.7)).saved);
+    assert.equal((await scan(undefined,0.36)).error,'uncertain');
+    assert.equal((await scan(undefined,-0.6)).error,'uncertain');
+    const identified = await scan();
+    assert.equal(identified.name,'Teacher');
+    assert.deepEqual(Object.keys(identified).sort(),['name','token']);
+    const punch = (token?: string, action='arrive', x=0) => call({op:'punch', token, action, sample:vector(x),teacher:director});
+    assert.equal((await punch(identified.token,'arrive',0.7)).error,'uncertain');
+    assert.equal((await punch(identified.token)).error,'expired');
+    assert.equal((await punch((await call({op:'start'})).token)).error,'expired');
+    for (const action of ['arrive','break_start','break_end','depart']) {
+      const { token } = await scan();
+      assert.ok((await punch(token,action)).recorded_at);
+      assert.equal((await punch(token,action)).error,'expired');
+      assert.equal((await punch((await scan()).token,action)).error,'transition');
+    }
+    const pending = await scan();
+    assert.equal((await call({...enroll,op:'remove',manager:'bad'})).error,'invalid');
+    assert.ok((await call({...enroll,op:'remove'})).removed);
+    assert.equal((await punch(pending.token)).error,'expired');
+    assert.equal((await scan()).error,'uncertain');
+    await signIn(supervisor,'authenticated');
+    const report = await db.query<{teacher_id:string; departed_at:string}>(
+      "select * from public.teacher_clock_report((now() at time zone 'Africa/Casablanca')::date)");
+    assert.ok(report.rows.find(row => row.teacher_id===teacher)?.departed_at);
+  } finally { await db.close(); }
+});
