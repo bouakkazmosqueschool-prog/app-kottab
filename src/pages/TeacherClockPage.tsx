@@ -59,6 +59,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
   const [reload, setReload] = useState(0);
   const [teacher, setTeacher] = useState('');
   const [consent, setConsent] = useState(false);
+  const [actions, setActions] = useState<ClockAction[]>([]);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -75,11 +76,13 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
     choice.current = null;
     setFrame(null); setProgress(null);
     setTeacher(''); setConsent(false);
-    setBusy(false); setName(''); setHint(message); setError(problem);
+    setActions([]); setBusy(false); setName(''); setHint(message); setError(problem);
   }
 
   useEffect(() => {
     if (!kioskSession) return;
+    // Preload local weights only. The camera remains off until the user starts.
+    void import('../lib/faceCamera').then(model => model.loadModels()).catch(() => {});
     const controller = new AbortController();
     function hide() { if (document.hidden) reset(); }
     document.addEventListener('visibilitychange', hide);
@@ -143,15 +146,16 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       signal.throwIfAborted();
       const guide = (text: string) => { if (!signal.aborted) setHint(text); };
       const read = model.camera(screen,signal,guide,setFrame);
-      // Run the cold start outside the one-use ticket. All proof frames are fresh.
+      // Prepare the camera and ticket in parallel. Only subsequent frames prove presence.
       deadline(15000,'slowCamera');
       setHint('جارٍ تحليل الصورة الأولى… ضع وجهك وسط الإطار');
-      await read();
+      const [ticket] = await Promise.all([
+        request(enroll ? { op:'enroll', teacher, consent } : {op:'start'}, signal),
+        read(),
+      ]);
       signal.throwIfAborted();
-      deadline(12000,'network');
-      const ticket = await request(enroll ? { op:'enroll', teacher, consent } : {op:'start'}, signal);
       if (!ticket.token) throw new Error('network');
-      deadline(33000);
+      deadline(30000);
       const proof = await model.challenge(read,ticket.gesture,guide,setProgress);
       signal.throwIfAborted();
       setHint('ابقَ أمام الكاميرا…');
@@ -160,8 +164,12 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       if (enroll || !match.name || !match.token) throw new Error('uncertain');
       deadline(9000);
       await read();
+      const allowed = (Object.keys(CLOCK_ACTIONS) as ClockAction[]).filter(action =>
+        match.actions === undefined || (Array.isArray(match.actions) && match.actions.includes(action)));
+      if (!allowed.length) return reset('اكتمل تسجيل حضورك وانصرافك اليوم.');
+      setActions(allowed);
       setName(match.name);
-      setHint('ابقَ أمام الكاميرا واختر العملية خلال ثوانٍ');
+      setHint(allowed.length === 1 ? 'ابقَ أمام الكاميرا واضغط للتأكيد' : 'ابقَ أمام الكاميرا واختر العملية');
       while (!choice.current) await read();
       // Capture a fresh frame after the deliberate choice, even if a read was in flight.
       const final = await read();
@@ -237,9 +245,9 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
             <Button size="lg" disabled={!ready || !consent} onClick={() => void start()}>مسح الوجه وحفظه</Button>
           </>}
           {!enroll && !busy && <Button size="lg" onClick={() => void start()}>{error ? 'إعادة المحاولة' : 'بدء مسح الوجه'}</Button>}
-          {name && <div className="grid grid-cols-2 gap-2">
-            {(Object.entries(CLOCK_ACTIONS) as [ClockAction,string][]).map(([key,label]) =>
-              <Button size="lg" key={key} onClick={() => { choice.current ??= key; setName(''); setHint('ابقَ أمام الكاميرا…'); }}>{label}</Button>)}
+          {name && <div className="grid gap-2">
+            {actions.map(key =>
+              <Button size="lg" key={key} onClick={() => { choice.current ??= key; setName(''); setHint('ابقَ أمام الكاميرا…'); }}>{CLOCK_ACTIONS[key]}</Button>)}
           </div>}
           {busy && <Button variant="secondary" onClick={() => reset()}>{name ? 'لست أنا / إلغاء' : 'إلغاء'}</Button>}
         </Card>

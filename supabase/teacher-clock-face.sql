@@ -84,11 +84,11 @@ create or replace function teacher_clock_private.mouth_cycle(
   outer_start numeric, outer_peak numeric, outer_end numeric
 ) returns boolean language sql immutable set search_path = '' as $$
   select initial_gap between 0 and 0.16 and final_gap between 0 and 0.16
-    and peak between 0.12 and 1 and peak-final_gap >= 0.06
+    and peak between 0.085 and 1 and peak-final_gap >= 0.04
     and case when outer_start is null and outer_peak is null and outer_end is null
-      then peak >= 0.22 and peak-initial_gap >= 0.15
-      else peak-initial_gap >= 0.08 and outer_start between 0 and 2 and outer_end between 0 and 2
-        and outer_peak between 0 and 2 and outer_peak-outer_start >= 0.085 and outer_peak-outer_end >= 0.06
+      then peak >= 0.22 and peak-initial_gap >= 0.15 and peak-final_gap >= 0.06
+      else peak-initial_gap >= 0.05 and outer_start between 0 and 2 and outer_end between 0 and 2
+        and outer_peak between 0 and 2 and outer_peak-outer_start >= 0.06 and outer_peak-outer_end >= 0.045
     end
 $$;
 revoke all on function teacher_clock_private.mouth_cycle(numeric,numeric,numeric,numeric,numeric,numeric)
@@ -109,6 +109,7 @@ declare
   second_motion real[];
   best uuid;
   label text;
+  actions text[];
   scores double precision[];
   stamp timestamptz;
 begin
@@ -202,10 +203,18 @@ begin
   end if;
   if exists(select from faces where teacher_id=best and
     (distance(descriptor,first_frame)>0.43 or distance(descriptor,motion)>0.49)) then return '{"error":"uncertain"}'; end if;
+  -- A hint for the kiosk only. record_action still enforces the state at punch time.
+  select case
+    when departed_at is not null then array[]::text[]
+    when break_started_at is null then array['break_start','depart']
+    when break_ended_at is null then array['break_end']
+    else array['depart'] end
+    into actions from days where teacher_id=best and day=(stamp at time zone 'Africa/Casablanca')::date;
+  if not found then actions := array['arrive']; end if;
   select name into label from public.teacher_profiles where id=best;
   insert into face_sessions(owner_id,phase,profile,gesture) values(auth.uid(),'confirmed',best,ticket.gesture)
     returning * into ticket;
-  return jsonb_build_object('token',ticket.token,'name',label);
+  return jsonb_build_object('token',ticket.token,'name',label,'actions',actions);
 end;
 $$;
 revoke all on function public.teacher_clock_face(jsonb) from public,anon,authenticated,service_role;

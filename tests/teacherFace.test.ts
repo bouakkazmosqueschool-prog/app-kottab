@@ -53,12 +53,13 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     const cycle = async (values: number[]) => (await db.query<{valid:boolean}>(
       'select teacher_clock_private.mouth_cycle($1,$2,$3,$4,$5,$6) as valid',values)).rows[0].valid;
     assert.equal(await cycle([0.033,0.163,0.033,0.325,0.478,0.325]),true);
-    assert.equal(await cycle([0.033,0.088,0.033,0.325,0.395,0.325]),false);
+    assert.equal(await cycle([0.033,0.088,0.033,0.325,0.395,0.325]),true);
+    assert.equal(await cycle([0.033,0.068,0.033,0.325,0.37,0.325]),false);
     assert.equal(await cycle([0.033,0.163,0.033,0.325,0.325,0.325]),false);
     assert.equal(await cycle([0.033,0.163,0.15,0.325,0.478,0.47]),false);
     const revoke = () => db.query('select public.teacher_clock_revoke_face($1) as removed',[teacher]);
     const call = async (req: object) => (await db.query<{ result: {
-      token?: string; name?: string; saved?: boolean; removed?: boolean; error?: string; recorded_at?: string; gesture?: string;
+      token?: string; actions?: string[]; name?: string; saved?: boolean; removed?: boolean; error?: string; recorded_at?: string; gesture?: string;
     } }>('select public.teacher_clock_face($1) as result', [JSON.stringify(req)])).rows[0].result;
     await signIn(supervisor, 'authenticated');
     await assert.rejects(call({ op: 'start' }), { code: '42501' });
@@ -110,18 +111,20 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     assert.equal((await scan(undefined,-0.6)).error,'uncertain');
     const identified = await scan();
     assert.equal(identified.name,'Teacher');
-    assert.deepEqual(Object.keys(identified).sort(),['name','token']);
+    assert.deepEqual(Object.keys(identified).sort(),['actions','name','token']);
     const punch = (token?: string, action='arrive', x=0) => call({op:'punch', token, action, sample:vector(x),teacher:director});
     assert.equal((await punch(identified.token,'arrive',0.7)).error,'uncertain');
     assert.equal((await punch(identified.token)).error,'expired');
     assert.equal((await punch((await call({op:'start'})).token)).error,'expired');
     for (const action of ['arrive','break_start','break_end','depart']) {
-      const { token } = await scan();
+      const { token, actions } = await scan();
+      assert.deepEqual(actions,action==='break_start' ? ['break_start','depart'] : [action]);
       assert.ok((await punch(token,action)).recorded_at);
       assert.equal((await punch(token,action)).error,'expired');
       assert.equal((await punch((await scan()).token,action)).error,'transition');
     }
     const pending = await scan();
+    assert.deepEqual(pending.actions,[]);
     assert.equal((await call({...enroll,op:'remove',manager:'bad'})).error,'invalid');
     assert.equal((await call({...enroll,op:'remove'})).error,'invalid');
     await signIn(director,'authenticated');
