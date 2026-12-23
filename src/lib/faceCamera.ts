@@ -30,7 +30,13 @@ const eye = (points: Point[]) => (distance(points[1], points[5]) + distance(poin
 
 type Hint = (text: string) => void;
 
-export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint) {
+export type FaceFrame = {
+  width: number; height: number;
+  box?: { x: number; y: number; width: number; height: number };
+  valid: boolean;
+};
+
+export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint, show: (frame: FaceFrame) => void) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently:true })!;
   let last = -1;
@@ -55,44 +61,52 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint)
     }
     ctx.drawImage(video, 0, 0);
     try {
-      // Use run() directly: ComposableTask.then in 1.7.15 doesn't forward rejection.
-      const detect = (inputSize: number, scoreThreshold: number) =>
-        api.detectAllFaces(canvas, new api.TinyFaceDetectorOptions({ inputSize, scoreThreshold }));
-      const faces = await detect(416,0.4).withFaceLandmarks().withFaceDescriptors().run();
-      signal.throwIfAborted();
-      if (faces.length > 1) throw new Error('multiple');
-      let face = faces[0];
-      if (!face) {
-        const fallback = await detect(320,0.4).withFaceLandmarks().withFaceDescriptors().run();
+      // Detect first so low-quality or group frames never reach the descriptor network.
+      const detect = async (inputSize: number, scoreThreshold: number) => {
+        const results = await api.detectAllFaces(canvas, new api.TinyFaceDetectorOptions({ inputSize, scoreThreshold })).run();
         signal.throwIfAborted();
-        if (fallback.length > 1) throw new Error('multiple');
-        face = fallback[0];
+        if (results.length > 1) throw new Error('multiple');
+        return results[0];
+      };
+      const primary = await detect(416,0.4);
+      const detection = primary ?? await detect(320,0.4);
+      const frame = { width:canvas.width, height:canvas.height, box:detection?.box };
+      if (!detection) {
+        show({ ...frame, valid:false });
+        return guide('لم يظهر وجه بعد. واجه الضوء ووسّط وجهك في الصورة');
       }
-      if (!face) return guide('لم يظهر وجه بعد. واجه الضوء ووسّط وجهك في الصورة');
-      const { box, score } = face.detection;
+      const { box, score } = detection;
+      const adjust = (message: string) => {
+        show({ ...frame, valid:false });
+        return guide(message);
+      };
       if (box.width < Math.min(canvas.width,canvas.height)*0.25)
-        return guide('اقترب قليلًا من الكاميرا');
+        return adjust('اقترب قليلًا من الكاميرا');
       if (box.x <= 1 || box.y <= 1 || box.right >= canvas.width-1 || box.bottom >= canvas.height-1)
-        return guide('ابتعد قليلًا حتى يظهر وجهك بالكامل');
+        return adjust('ابتعد قليلًا حتى يظهر وجهك بالكامل');
       if (score < 0.7) {
         // A weak box must be independently located at the other scale.
-        if (!faces.length) return guide('حسّن الإضاءة واقترب قليلًا من الكاميرا');
-        const second = await detect(320,0.3).run();
-        signal.throwIfAborted();
-        if (second.length > 1) throw new Error('multiple');
-        const other = second[0]?.box;
-        if (!other) return guide('حسّن الإضاءة واقترب قليلًا من الكاميرا');
+        const other = (await detect(primary ? 320 : 512,0.3))?.box;
+        if (!other) return adjust('حسّن الإضاءة واقترب قليلًا من الكاميرا');
         if (Math.abs(other.x+other.width/2-box.x-box.width/2)>box.width*0.3 ||
             Math.abs(other.y+other.height/2-box.y-box.height/2)>box.height*0.3) throw new Error('multiple');
       }
+      // Use real promises between networks so a failed stage rejects instead of hanging.
+      const detected = api.extendWithFaceDetection({}, detection);
+      const landmarks = await new api.DetectAllFaceLandmarksTask(Promise.resolve([detected]),canvas,false).run();
+      signal.throwIfAborted();
+      if (!landmarks.length) return adjust('انظر مباشرة إلى الكاميرا');
+      const [face] = await new api.ComputeAllFaceDescriptorsTask(Promise.resolve(landmarks),canvas).run();
+      signal.throwIfAborted();
       const sample = Array.from(face.descriptor);
       if (sample.length !== 128 || !sample.every(Number.isFinite)) throw new Error('model');
       if (anchor && api.euclideanDistance(anchor, sample) > 0.45) throw new Error('lost');
       const mouth = face.landmarks.getMouth();
       const lips = distance(mouth[14],mouth[18]) / distance(mouth[0],mouth[6]);
       const eyes = (eye(face.landmarks.getLeftEye()) + eye(face.landmarks.getRightEye())) / 2;
-      if (!Number.isFinite(lips+eyes)) return guide('انظر مباشرة إلى الكاميرا');
+      if (!Number.isFinite(lips+eyes)) return adjust('انظر مباشرة إلى الكاميرا');
       anchor ??= sample;
+      show({ ...frame, valid:true });
       return { sample, eyes, lips };
     } finally {
       ctx.clearRect(0,0,canvas.width,canvas.height);
@@ -100,17 +114,20 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint)
   };
 }
 
-export async function challenge(read: ReturnType<typeof camera>, gesture: string, hint: Hint) {
+export async function challenge(read: ReturnType<typeof camera>, gesture: string, hint: Hint, progress: (value: number | null) => void) {
   if (gesture !== 'mouth' && gesture !== 'double') throw new Error('expired');
   async function step(label: string, opening: boolean, baseline = 0) {
     const until = performance.now() + 10000;
+    progress(opening ? 0 : null);
     hint(label);
     while (performance.now() < until) {
       const frame = await read();
       if (!frame) continue;
       if (opening) {
-        if (frame.lips >= Math.max(0.22,baseline+0.15) && frame.lips <= 1) return frame;
-        hint(label);
+        const goal = Math.max(0.22,baseline+0.15);
+        if (frame.lips >= goal && frame.lips <= 1) return frame;
+        progress(Math.max(0,Math.min(1,(frame.lips-baseline)/(goal-baseline))));
+        hint(frame.lips > baseline+0.05 ? 'افتح فمك أكثر قليلًا حتى يكتمل الشريط' : label);
       } else if (frame.eyes < 0.14 || frame.eyes > 0.65) {
         hint('ظهر وجهك. انظر مباشرة إلى الكاميرا وافتح عينيك');
       } else if (frame.lips > 0.16) {

@@ -5,6 +5,7 @@ import { Button, Card } from '../components/ui/Primitives';
 import { FormField, Select } from '../components/ui/Field';
 import { CLOCK_ACTIONS, CLOCK_PATH, clockTime, type ClockAction } from '../lib/teacherClock';
 import { supabase } from '../lib/supabaseClient';
+import type { FaceFrame } from '../lib/faceCamera';
 import { useAuthStore } from '../store/authStore';
 
 type Staff = { id: string; name: string };
@@ -34,6 +35,24 @@ async function request(req: object, signal: AbortSignal) {
   return data;
 }
 
+function FaceGuide({ frame }: { frame: FaceFrame }) {
+  const { width, height, box, valid } = frame;
+  const unit = Math.min(width,height);
+  const pad = unit*0.035;
+  const x = box ? Math.max(6,box.x-pad) : width/2-unit*0.25;
+  const y = box ? Math.max(6,box.y-pad*2) : height/2-unit*0.33;
+  const right = box ? Math.min(width-6,box.x+box.width+pad) : width-x;
+  const bottom = box ? Math.min(height-6,box.y+box.height+pad) : height-y;
+  // Same intrinsic coordinates, letterboxing and mirror as the camera preview.
+  return <svg aria-hidden="true" className="pointer-events-none absolute inset-0 size-full"
+    viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet">
+    <rect x={x} y={y} width={Math.max(0,right-x)} height={Math.max(0,bottom-y)} rx={unit*0.07}
+      fill="none" vectorEffect="non-scaling-stroke" strokeWidth={valid ? 3.5 : 2.5}
+      stroke={valid ? '#4ade80' : box ? '#fbbf24' : '#ffffff'} strokeDasharray={valid ? undefined : '9 6'}
+      style={{ filter:'drop-shadow(0 1px 2px #000a)' }} />
+  </svg>;
+}
+
 export default function TeacherClockPage({ enroll = false }: { enroll?: boolean }) {
   const { kioskSession, session, logout } = useAuthStore();
   const [staff, setStaff] = useState<Staff[]>([]);
@@ -44,6 +63,8 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
+  const [frame, setFrame] = useState<FaceFrame | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const current = useRef<AbortController | null>(null);
   const choice = useRef<ClockAction | null>(null);
@@ -52,6 +73,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
     current.current?.abort();
     current.current = null;
     choice.current = null;
+    setFrame(null); setProgress(null);
     setTeacher(''); setConsent(false);
     setBusy(false); setName(''); setHint(message); setError(problem);
   }
@@ -80,6 +102,12 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
     const timer = setTimeout(() => reset(), 60000);
     return () => clearTimeout(timer);
   }, [busy, teacher, consent]);
+
+  useEffect(() => {
+    if (!frame?.box) return;
+    const timer = setTimeout(() => setFrame({ width:frame.width, height:frame.height, valid:false }), 1500);
+    return () => clearTimeout(timer);
+  }, [frame]);
 
   async function start() {
     if (current.current || !video.current) return;
@@ -114,7 +142,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       await model.loadModels();
       signal.throwIfAborted();
       const guide = (text: string) => { if (!signal.aborted) setHint(text); };
-      const read = model.camera(screen,signal,guide);
+      const read = model.camera(screen,signal,guide,setFrame);
       // Run the cold start outside the one-use ticket. All proof frames are fresh.
       deadline(15000,'slowCamera');
       setHint('جارٍ تحليل الصورة الأولى… ضع وجهك وسط الإطار');
@@ -124,7 +152,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       const ticket = await request(enroll ? { op:'enroll', teacher, consent } : {op:'start'}, signal);
       if (!ticket.token) throw new Error('network');
       deadline(33000);
-      const proof = await model.challenge(read,ticket.gesture,guide);
+      const proof = await model.challenge(read,ticket.gesture,guide,setProgress);
       signal.throwIfAborted();
       setHint('ابقَ أمام الكاميرا…');
       const match = await request({op:'scan',token:ticket.token,...proof},signal);
@@ -165,8 +193,21 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
             <ScanFace className="size-6 text-bordeaux" />{enroll ? 'إضافة بصمة الوجه' : 'تسجيل حضور الأساتذة'}
           </h1>
           <div hidden={!busy} className="relative overflow-hidden rounded-2xl bg-black">
-            <video ref={video} muted playsInline className="aspect-video max-h-[36dvh] w-full -scale-x-100 object-contain" />
+            <div className="relative -scale-x-100">
+              <video ref={video} muted playsInline onLoadedMetadata={e => {
+                const v = e.currentTarget;
+                if (current.current && v.videoWidth && v.videoHeight)
+                  setFrame({ width:v.videoWidth, height:v.videoHeight, valid:false });
+              }} className="block aspect-[4/3] max-h-[40dvh] w-full object-contain" />
+              {frame && <FaceGuide frame={frame} />}
+            </div>
+            {frame && <div className="flex justify-center gap-2 bg-black py-1 text-sm font-semibold text-white">
+              <span aria-hidden="true" className={frame.valid ? 'text-green-400' : 'text-amber-300'}>{frame.valid ? '✓' : '◎'}</span>
+              {frame.valid ? 'الوجه واضح' : frame.box ? 'عدّل موضع وجهك' : 'ضع وجهك داخل الإطار'}
+            </div>}
           </div>
+          {busy && progress !== null && <progress aria-label="مدى فتح الفم" max={1} value={progress}
+            className="h-2 w-full accent-teal" />}
           {!busy && <p className="text-sm leading-6 text-ink-soft">
             {enroll ? 'اختر اسمك ووافق على حفظ مرجع الوجه ثم ابدأ المسح.' :
               'المسح اختياري. قف وحدك أمام الكاميرا واتبع التعليمات. لا تُحفظ الصور ولا يُسجَّل الوقت إلا بعد اختيارك.'}
