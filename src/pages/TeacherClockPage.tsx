@@ -13,6 +13,8 @@ const messages: Record<string,string> = {
   registered: 'سبق تسجيل وجه هذا الأستاذ. لتغييره، اطلب من المدير حذف المرجع السابق.',
   slow: 'محاولات كثيرة. انتظر دقيقة ثم أعد المحاولة.',
   transition: 'هذا التوقيت مسجّل بالفعل أو لا يوافق ترتيب التسجيل.',
+  stalled: 'توقفت صورة الكاميرا. أغلق التطبيقات التي تستخدمها ثم أعد المحاولة.',
+  step: 'لم يكتمل المسح. تأكّد من الإضاءة واثبت عند كل حركة حتى تتغيّر التعليمات.',
   expired: 'انتهت المهلة. أعد المسح من البداية.',
   model: 'تعذّر تحميل ملفات التعرّف. تحقّق من الاتصال.',
   camera: 'تعذّر فتح الكاميرا. اسمح باستخدامها وتأكد من اتصالها.',
@@ -99,9 +101,6 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
     setHint('جارٍ التحقّق…');
     deadline(45000);
     try {
-      const ticket = await request(enroll ? { op:'enroll', teacher, consent } : {op:'start'}, signal);
-      if (!ticket.token) throw new Error('network');
-      deadline(34000);
       setHint('اسمح باستخدام الكاميرا وانتظر تحميل النموذج…');
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user',width:{ideal:640},height:{ideal:480} },audio:false });
@@ -113,8 +112,14 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       const model = await import('../lib/faceCamera');
       await model.loadModels();
       signal.throwIfAborted();
-      const read = model.camera(screen,signal);
-      const proof = await model.challenge(read,ticket.gesture,text => { if (!signal.aborted) setHint(text); });
+      setHint('جارٍ تجهيز المسح…');
+      const ticket = await request(enroll ? { op:'enroll', teacher, consent } : {op:'start'}, signal);
+      if (!ticket.token) throw new Error('network');
+      deadline(33000);
+      const guide = (text: string) => { if (!signal.aborted) setHint(text); };
+      const read = model.camera(screen,signal,guide);
+      const proof = await model.challenge(read,ticket.gesture,guide);
+      signal.throwIfAborted();
       setHint('ابقَ أمام الكاميرا…');
       const match = await request({op:'scan',token:ticket.token,...proof},signal);
       if (enroll && match.saved) return reset('تم حفظ مرجع الوجه بموافقة الأستاذ.');

@@ -69,8 +69,14 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     async function scan(request: object = { op:'start' }, x=0, still=false) {
       const { token, gesture } = await call(request);
       return call({ op:'scan', token, first:vector(x), motion:vector(x+(still?0:0.025)), sample:vector(x),
-        before:0.3, after:0.3, closed:0, rest:0, change:gesture==='eyes'?0.1:0.4 });
+        before:0.3, after:0.3, closed:0, rest:0, change:0.4, ...(gesture==='double' && {middle:vector(x),again:vector(x+0.026),between:0.03,second:0.35}) });
     }
+    const incomplete = await call(enroll);
+    await db.exec('reset role');
+    await db.query("update teacher_clock_private.face_sessions set gesture='double' where token=$1",[incomplete.token]);
+    await signIn(kiosk,'qtub_clock_kiosk');
+    assert.equal((await call({op:'scan',token:incomplete.token,first:vector(),motion:vector(0.025),sample:vector(),
+      before:0.3,after:0.3,closed:0,rest:0,change:0.4})).error,'uncertain');
     assert.equal((await scan(enroll,0,true)).error,'uncertain');
     const racing = await call(enroll);
     assert.ok((await scan(enroll)).saved);

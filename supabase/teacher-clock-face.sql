@@ -88,6 +88,8 @@ declare
   sample real[];
   first_frame real[];
   motion real[];
+  middle_frame real[];
+  second_motion real[];
   best uuid;
   label text;
   scores double precision[];
@@ -117,7 +119,7 @@ begin
       end if;
     end if;
     insert into face_sessions(owner_id,phase,profile,gesture)
-      values(auth.uid(),op,target,case when random()<0.5 then 'eyes' else 'mouth' end)
+      values(auth.uid(),op,target,case when random()<0.5 then 'double' else 'mouth' end)
       returning * into ticket;
     return jsonb_build_object('token',ticket.token,'gesture',ticket.gesture);
   end if;
@@ -127,24 +129,36 @@ begin
     or stamp-ticket.issued > (case when op='punch' then interval '10 seconds' else interval '35 seconds' end)
     then return '{"error":"expired"}'; end if;
 
-  -- Open / requested gesture / open. Metrics are measured on the trusted kiosk.
+  -- Require closed / open / closed, once or twice as requested by the server.
   if op='scan' and not coalesce(
-    (req->>'before')::real between 0.21 and 0.65 and (req->>'after')::real between 0.21 and 0.65
-    and (req->>'closed')::real between 0 and 0.09 and (req->>'rest')::real between 0 and 0.09
-    and case ticket.gesture when 'eyes' then (req->>'change')::real between 0 and 0.17
-      else (req->>'change')::real between 0.22 and 1 end,false)
+    (req->>'before')::real between 0.14 and 0.65 and (req->>'after')::real between 0.14 and 0.65
+    and (req->>'closed')::real between 0 and 0.16 and (req->>'rest')::real between 0 and 0.16
+    and (req->>'change')::real between 0.22 and 1
+    and (req->>'change')::numeric >= (req->>'closed')::numeric + 0.15
+    and (ticket.gesture='mouth' or (ticket.gesture='double'
+      and (req->>'between')::real between 0 and 0.16 and (req->>'second')::real between 0.22 and 1
+      and (req->>'second')::numeric >= (req->>'between')::numeric + 0.15)),false)
     then return '{"error":"uncertain"}'; end if;
 
-  foreach err in array (case when op='scan' then array['first','motion','sample'] else array['sample'] end) loop
+  foreach err in array (case when op='punch' then array['sample']
+    when ticket.gesture='double' then array['first','motion','middle','again','sample']
+    else array['first','motion','sample'] end) loop
     if jsonb_typeof(req->err) is distinct from 'array' or jsonb_array_length(req->err)<>128
       then return '{"error":"uncertain"}'; end if;
     select array_agg(v::real order by i) into sample from jsonb_array_elements_text(req->err) with ordinality as e(v,i);
     if exists(select from unnest(sample) v where v is null or abs(v)>2)
       or (select sum(v*v) from unnest(sample) v) not between 0.5 and 4 then return '{"error":"uncertain"}'; end if;
-    if err='first' then first_frame:=sample; elsif err='motion' then motion:=sample; end if;
+    if err='first' then first_frame:=sample; elsif err='motion' then motion:=sample;
+    elsif err='middle' then middle_frame:=sample; elsif err='again' then second_motion:=sample; end if;
   end loop;
   if op='scan' and (distance(first_frame,sample)>0.38 or distance(motion,sample)>0.45
     or distance(first_frame,motion)>0.45 or distance(first_frame,motion)<0.005)
+    then return '{"error":"uncertain"}'; end if;
+
+  if op='scan' and ticket.gesture='double' and (
+    distance(middle_frame,first_frame)>0.38 or distance(middle_frame,sample)>0.38
+    or distance(second_motion,first_frame)>0.45 or distance(second_motion,sample)>0.45
+    or distance(second_motion,middle_frame) not between 0.005 and 0.45)
     then return '{"error":"uncertain"}'; end if;
 
   if ticket.phase='enroll' then
