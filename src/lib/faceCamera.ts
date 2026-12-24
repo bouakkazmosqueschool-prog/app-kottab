@@ -1,5 +1,5 @@
 import { motionMeter } from './faceMotion';
-import { aperture, exposure, eyePatch, faceCrop, patchChange } from './webcamQuality';
+import { aperture, blinkCandidate, exposure, eyePatch, faceCrop, noseTracker, patchChange, textureFloor } from './webcamQuality';
 import { loadPresence, presenceScore } from './passivePresence';
 import * as api from '@vladmandic/face-api';
 
@@ -57,7 +57,9 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
   let lastValid = 0;
   let missed = false;
 
-  return async (scanning = false, checkPresence = false, retryCrop = false) => {
+  let regions:Point[][]=[];
+  let track:ReturnType<typeof noseTracker>|undefined;
+  return async (scanning = false, checkPresence = false, retryCrop = false, baseline?:Float32Array[]) => {
     if(retryCrop) useLandmarks=true;
     function guide(text: string) {
       // One missed frame may be retried before showing a name. Never reuse it.
@@ -83,8 +85,31 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
       ctx.imageSmoothingQuality='high';
     }
     // Keep motion and descriptors at the old scale. Use the same instant in HD for presence.
-    full.drawImage(video,0,0);
+    let noseChange:number|undefined;
     try {
+      if(baseline && track) {
+        // Inspect intermediate webcam frames without running all networks on each one.
+        // Only the candidate is kept, until the normal full-face checks below.
+        const end=performance.now()+1650;
+        const floors=baseline.slice(0,2).map(textureFloor);
+        while(performance.now()<end) {
+          signal.throwIfAborted();
+          if(video.readyState>=2 && video.currentTime!==last) {
+            last=video.currentTime;
+            ctx.drawImage(video,0,0,canvas.width,canvas.height);
+            const {dx,dy}=track();
+            const delta=regions.map((points,i)=>patchChange(baseline[i],
+              eyePatch(ctx,points.map(p=>({x:p.x+dx,y:p.y+dy})))));
+            if(blinkCandidate(delta) && floors.every((floor,i)=>delta[i]>=floor)) {
+              noseChange=delta[2];
+              break;
+            }
+          }
+          await new Promise(resolve=>setTimeout(resolve,24));
+        }
+      }
+      signal.throwIfAborted();
+      full.drawImage(video,0,0);
       ctx.drawImage(original,0,0,canvas.width,canvas.height);
       // Detect first so low-quality or group frames never reach the descriptor network.
       const detect = async (inputSize: number, scoreThreshold: number) => {
@@ -154,8 +179,11 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
       anchor ??= sample;
       show({ ...frame, valid:true });
       const eyes=[aperture(face.landmarks.getLeftEye()),aperture(face.landmarks.getRightEye())];
-      const patches=checkPresence ? [eyePatch(ctx,face.landmarks.getLeftEye()),eyePatch(ctx,face.landmarks.getRightEye())] : [];
-      return { sample, angle, scoreLive, residual, eyes, patches };
+      const nose=face.landmarks.getNose();
+      track=checkPresence ? noseTracker(ctx,nose[3]) : undefined;
+      regions=[face.landmarks.getLeftEye(),face.landmarks.getRightEye(),[nose[4],nose[5],nose[7],nose[8]]];
+      const patches=checkPresence ? regions.map(points=>eyePatch(ctx,points)) : [];
+      return { sample, angle, scoreLive, residual, eyes, patches, noseChange };
     } finally {
       full.clearRect(0,0,original.width,original.height);
       ctx.clearRect(0,0,canvas.width,canvas.height);
@@ -166,7 +194,7 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
 type Reader = ReturnType<typeof camera>;
 type Frame = NonNullable<Awaited<ReturnType<Reader>>>;
 
-type First = Omit<Frame,'eyes'|'patches'>;
+type First = Omit<Frame,'eyes'|'patches'|'noseChange'>;
 function proof(first: First, motion: Frame, last: Frame) {
   return { first:first.sample, motion:motion.sample, sample:last.sample,
     residuals:[motion.residual,last.residual],
@@ -174,7 +202,7 @@ function proof(first: First, motion: Frame, last: Frame) {
     angles:[first.angle,motion.angle,last.angle] };
 }
 
-export async function passiveScan(read: Reader, hint: Hint) {
+export async function passiveScan(read: Reader, hint: Hint, allowBlink:boolean) {
   const frames: Frame[] = [];
   let recaptured = false;
   const until = performance.now()+12000;
@@ -189,21 +217,54 @@ export async function passiveScan(read: Reader, hint: Hint) {
       continue;
     }
     frames.push(frame);
-    if (frames.length===3 && !recaptured && performance.now()+3500<until &&
-      (frames.filter(f => (f.scoreLive ?? 0)<0.10).length>=2 ||
-        frames.every(f => (f.scoreLive ?? 0)<0.35))) {
-      // Allow exposure to settle once. Keep checking continuity during the adjustment.
-      recaptured=true;
-      frames.length=0;
-      hint('انظر مباشرة إلى العدسة. سنضبط إطار الوجه ونعيد التحقّق تلقائيًا');
-      const settle=performance.now()+1500;
-      while (performance.now()<settle) await read(true,false,true);
-      continue;
+    if (frames.length===3 && !recaptured && performance.now()+4000<until) {
+      const scores=frames.map(f=>f.scoreLive??0);
+      const weak=scores.filter(v=>v<0.1).length>=2 || Math.max(...scores)<0.35;
+      const doubt=Math.min(...scores)<0.75 || scores.reduce((a,b)=>a+b,0)<2.7 ||
+        Math.min(frames[1].residual,frame.residual)<3.5;
+      if(allowBlink && doubt && Math.abs(frame.angle)<=0.15 && frame.eyes.every(v=>v>=0.14 && v<=0.6)) {
+        hint('انظر إلى العدسة وارمش بشكل طبيعي');
+        const peak=await read(true,true,weak,frame.patches);
+        if(!peak) throw new Error('lost');
+        if(peak.noseChange!==undefined && Math.abs(peak.angle)<=0.15) {
+          // The final pre-blink observation may already show closing eyelids.
+          const front=frames.filter(f=>Math.abs(f.angle)<=0.15 && Math.abs(f.angle-peak.angle)<0.055 &&
+            f.eyes.every((v,i)=>v>=0.14 && v<=0.6 && peak.eyes[i]<v*0.94))
+            .sort((a,b)=>Math.min(...b.eyes)-Math.min(...a.eyes))[0];
+          for(let attempt=0;front && attempt<2;attempt++) {
+            const back=await read(true,true);
+            if(!back) throw new Error('lost');
+            if(Math.abs(back.angle)<=0.15 && Math.abs(back.angle-front.angle)<0.055 &&
+              Math.abs(back.angle-peak.angle)<0.055 && back.eyes.every((v,i)=>v<=0.6 &&
+                v>Math.max(front.eyes[i]*0.86,peak.eyes[i]*1.045))) {
+              const evidence=eyeEvidence(front,peak,back);
+              const [a,b,c,d]=evidence.eyeChanges;
+              if(blinkCandidate([a,b,peak.noseChange]) && c<a*0.65 && d<b*0.65 &&
+                api.euclideanDistance(peak.sample,back.sample)>0.01) {
+                return {...proof(front,peak,back),...evidence,noseChange:peak.noseChange,recaptured:weak};
+              }
+            }
+          }
+        }
+      }
+      if(weak) {
+        recaptured=true;
+        frames.length=0;
+        hint('انظر مباشرة إلى العدسة. سنضبط إطار الوجه ونعيد التحقّق تلقائيًا');
+        await read(true,false,true);
+        continue;
+      }
     }
     hint('جارٍ التحقّق… ابقَ أمام الكاميرا');
     if (frames.length<3) await new Promise(resolve => setTimeout(resolve,140));
   }
   return { ...proof(frames[0],frames[1],frames[2]), recaptured };
+}
+
+function eyeEvidence(front:Frame,closed:Frame,back:Frame) {
+  const delta=(f:Frame)=>front.patches.slice(0,2).map((p,i)=>patchChange(p,f.patches[i]));
+  return {eyes:[...front.eyes,...closed.eyes,...back.eyes],eyeChanges:[...delta(closed),...delta(back)],
+    eyeAngles:[front.angle,closed.angle],closedSample:closed.sample};
 }
 
 export async function headCheck(read: Reader, previous: ReturnType<typeof proof>, direction: string, hint: Hint, requireEyes=false) {
@@ -250,11 +311,10 @@ async function eyeCheck(read:Reader,first:First,turned:Frame,front:Frame,hint:Hi
       }
     } else if(frame.eyes.every((v,i)=>v>=Math.max(baseline.eyes[i]*0.86,closed!.eyes[i]*1.045) && v<=0.6) &&
       Math.abs(frame.angle-baseline.angle)<=0.06 && Math.abs(frame.angle-closed.angle)<=0.06) {
-      const delta=(f:Frame)=>baseline.patches.map((p,i)=>patchChange(p,f.patches[i]));
-      const change=delta(closed), restored=delta(frame);
-      if(!restored.every((v,i)=>v<=change[i]*0.75)) continue;
-      return {...proof(first,turned,frame), eyes:[...baseline.eyes,...closed.eyes,...frame.eyes],
-        eyeChanges:[...change,...restored],eyeAngles:[baseline.angle,closed.angle],closedSample:closed.sample};
+      const evidence=eyeEvidence(baseline,closed,frame);
+      const [a,b,c,d]=evidence.eyeChanges;
+      if(c>a*0.75 || d>b*0.75) continue;
+      return {...proof(first,turned,frame),...evidence};
     }
   }
   throw new Error('eyes');

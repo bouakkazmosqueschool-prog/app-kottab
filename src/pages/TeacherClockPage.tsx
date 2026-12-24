@@ -172,7 +172,8 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
           const ticket = await request(enroll ? { op:'enroll', teacher, consent } : {op:'start'}, signal);
           if (!ticket.token) throw new Error('network');
           deadline(16000,'step');
-          const proof = await model.passiveScan(read,guide);
+          const proof = await model.passiveScan(read,guide,!enroll);
+          if ('eyes' in proof) verified=proof.sample;
           deadline(12000,'network');
           guide('جارٍ التحقّق من الحضور… ابقَ أمام الكاميرا');
           match = await request({op:'scan',token:ticket.token,...proof},signal);

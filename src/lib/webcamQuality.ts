@@ -39,6 +39,52 @@ export function patchChange(a:Float32Array,b:Float32Array) {
   return best;
 }
 
+// Look for a short local change in BOTH eyes while the nose stays stable.
+// This only selects a candidate. Recheck its landmarks and identity afterwards.
+export function blinkCandidate(delta:number[]) {
+  const [left,right,nose]=delta;
+  return Math.min(left,right)>=18 && nose<=10 && Math.min(left,right)>=nose*2.5;
+}
+
+// High contrast edges magnify subpixel jitter. Require a larger change there.
+export function textureFloor(patch:Float32Array) {
+  let sum=0,squares=0;
+  for(const x of patch) {sum+=x;squares+=x*x;}
+  return Math.max(18,0.46*Math.sqrt(Math.max(0,squares/patch.length-(sum/patch.length)**2)));
+}
+
+// Track a small square around the nose across fast frames. Subtract the same
+// translation from both eyes before looking for independent eyelid changes.
+export function noseTracker(ctx:CanvasRenderingContext2D,point:Point) {
+  const radius=18, side=68;
+  const x=Math.round(point.x)-side/2,y=Math.round(point.y)-side/2;
+  function capture() {
+    const pixels=ctx.getImageData(x,y,side,side).data;
+    const light=new Uint8Array(side*side);
+    for(let i=0;i<light.length;i++) light[i]=(3*pixels[4*i]+6*pixels[4*i+1]+pixels[4*i+2])/10;
+    pixels.fill(0);
+    return light;
+  }
+  const base=capture();
+  return ()=>{
+    const next=capture();
+    let best=Infinity,dx=0,dy=0;
+    for(let v=-radius;v<=radius;v++) for(let u=-radius;u<=radius;u++) {
+      let sum=0,squares=0;
+      const offset=v*side+u;
+      for(let row=radius;row<side-radius;row+=2) for(let col=radius;col<side-radius;col+=2) {
+        const i=row*side+col;
+        const d=next[i+offset]-base[i];
+        sum+=d;
+        squares+=d*d;
+      }
+      const error=squares/256-(sum/256)**2;
+      if(error<best) {best=error;dx=u;dy=v;}
+    }
+    return {dx,dy};
+  };
+}
+
 // Use the jaw and brow line to remove excess background on the second capture.
 // Keep the detector crop when the landmarks would truncate the face.
 export function faceCrop(box:Box, jaw:Point[], brows:Point[], width:number, height:number):Box {

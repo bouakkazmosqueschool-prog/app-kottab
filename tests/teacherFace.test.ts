@@ -160,6 +160,16 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     assert.equal((await call({...await active(),verified:vector(0.03)})).error,'lost');
     assert.equal((await call({...await active(),sample:vector(0.7)})).error,'lost');
     assert.equal((await call({...await active(),sample:vector(0.01)})).error,'lost');
+    const natural=async()=>({...passive((await call({op:'start'})).token),
+      scores:[0.01,0.02,0.01],noseChange:4,eyes:[0.25,0.26,0.15,0.15,0.24,0.26],
+      eyeChanges:[30,32,8,9],eyeAngles:[0,0],closedSample:vector(0.025)});
+    assert.equal((await call({...await natural(),noseChange:15})).error,'eyes');
+    assert.equal((await call({...await natural(),eyeChanges:[25,2,4,1]})).error,'eyes');
+    assert.equal((await call({...await natural(),eyeChanges:[25,25,24,24]})).error,'eyes');
+    assert.equal((await call({...await natural(),motion:vector(0.4)})).error,'eyes');
+    assert.equal((await call({...await natural(),closedSample:vector(0.7),motion:vector(0.7)})).error,'eyes');
+    await db.exec("reset role; update teacher_clock_private.attempts set window_start=now()-interval '61 seconds' where bucket='face'");
+    await signIn(kiosk,'qtub_clock_kiosk');
     for (const action of ['arrive','break_start','break_end','depart']) {
       const { token, actions } = await scan();
       assert.deepEqual(actions,action==='break_start' ? ['break_start','depart'] : [action]);
@@ -167,6 +177,13 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
         const req=await active();
         assert.ok((await call(req)).recorded_at);
         assert.equal((await call(req)).error,'expired');
+        assert.equal((await punch(token,action)).error,'transition');
+      } else if(action==='break_start') {
+        const proof=await natural();
+        const match=await call(proof);
+        assert.equal(match.name,'Teacher');
+        assert.equal(match.direction,undefined);
+        assert.ok((await call({op:'punch',token:match.token,verified:proof.sample,live:0.02,sample:vector(0.05),action})).recorded_at);
         assert.equal((await punch(token,action)).error,'transition');
       } else assert.ok((await punch(token,action)).recorded_at);
       assert.equal((await punch(token,action)).error,'expired');

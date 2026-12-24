@@ -98,6 +98,7 @@ declare
   step_up boolean := false;
   weak boolean := false;
   active_check boolean := false;
+  natural_blink boolean := false;
   eyelids real[];
   eye_angles real[];
   changes real[];
@@ -159,7 +160,8 @@ begin
     weak := (select count(*) from unnest(confidence) v where v<0.10)>=2
       or (select max(v) from unnest(confidence) v)<0.35;
     if ticket.gesture='passive' then
-      if weak and req->'recaptured' is distinct from 'true'::jsonb then return '{"error":"spoof"}'; end if;
+      natural_blink := ticket.phase='start' and req ? 'noseChange';
+      if weak and not natural_blink and req->'recaptured' is distinct from 'true'::jsonb then return '{"error":"spoof"}'; end if;
       if exists(select from unnest(angles) v where abs(v)>0.18) then return '{"error":"uncertain"}'; end if;
       -- A high classifier score alone cannot clear a flat, translated image.
       if jsonb_typeof(req->'residuals') is distinct from 'array' then return '{"error":"invalid"}'; end if;
@@ -170,12 +172,13 @@ begin
       step_up := (select min(v)<0.75 or avg(v)<0.90 from unnest(confidence) v)
         or coalesce(req->>'recaptured','false')<>'false'
         or least((req->'residuals'->>0)::real,(req->'residuals'->>1)::real)<3.5;
-    else
+    end if;
+    if ticket.gesture<>'passive' or natural_blink then
       direction := case when ticket.gesture in ('right','eyes_right') then 1 else -1 end;
-      active_check := ticket.gesture in ('eyes_left','eyes_right') or weak or confidence[3]<0.35
+      active_check := natural_blink or ticket.gesture in ('eyes_left','eyes_right') or weak or confidence[3]<0.35
         or (select avg(v) from unnest(confidence) v)<0.35 or req ? 'eyes';
       if active_check then
-        -- An independent, two-part challenge is mandatory for persistently low RGB scores.
+        -- Both eyes must change and recover while the head stays facing forward.
         if jsonb_typeof(req->'eyes') is distinct from 'array'
           or jsonb_typeof(req->'eyeChanges') is distinct from 'array'
           or jsonb_typeof(req->'eyeAngles') is distinct from 'array'
@@ -194,7 +197,15 @@ begin
           or abs(eye_angles[i])>0.15 or abs(eye_angles[i]-angles[3])>0.06)
           or abs(eye_angles[1]-eye_angles[2])>0.06 then return '{"error":"eyes"}'; end if;
       end if;
-      if stamp-ticket.issued>interval '28 seconds' or ticket.probe_hash is null
+      if natural_blink then
+        if jsonb_typeof(req->'noseChange') is distinct from 'number'
+          or (req->>'noseChange')::real not between 0 and 10
+          or least(changes[1],changes[2])<greatest(18,2.5*(req->>'noseChange')::real)
+          or changes[3]>changes[1]*0.65 or changes[4]>changes[2]*0.65
+          or eye_angles[1]<>angles[1] or eye_angles[2]<>angles[2]
+          or req->'closedSample' is distinct from req->'motion'
+          then return '{"error":"eyes"}'; end if;
+      elsif stamp-ticket.issued>interval '28 seconds' or ticket.probe_hash is null
         or ticket.probe_hash is distinct from digest((req->'first')::text,'sha256')
         or abs(angles[1])>0.18 or abs(angles[2])>0.65 or abs(angles[3])>0.15
         or direction*angles[2]<0.10 or direction*(angles[2]-angles[1])<0.13
@@ -227,7 +238,7 @@ begin
       then return '{"error":"uncertain"}'; end if;
     if greatest(distance(first_frame,motion),distance(first_frame,sample),distance(motion,sample))<0.001
       then return '{"error":"stalled"}'; end if;
-    if ticket.gesture='passive' and (step_up or distance(first_frame,motion)<0.005 or distance(motion,sample)<0.005) then
+    if ticket.gesture='passive' and not natural_blink and (step_up or distance(first_frame,motion)<0.005 or distance(motion,sample)<0.005) then
       insert into face_sessions(owner_id,phase,profile,gesture,probe_hash)
         values(auth.uid(),ticket.phase,ticket.profile,(case when weak then 'eyes_' else '' end) ||
           case when random()<0.5 then 'left' else 'right' end,

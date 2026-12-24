@@ -1,6 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exposure, faceCrop, patchChange } from '../src/lib/webcamQuality.ts';
+import { blinkCandidate, exposure, faceCrop, noseTracker, patchChange } from '../src/lib/webcamQuality.ts';
+
+test('tracking removes common horizontal and vertical motion despite brightness change',()=>{
+  let dx=0,dy=0;
+  const ctx={getImageData(x:number,y:number,w:number,h:number) {
+    const data=new Uint8ClampedArray(4*w*h);
+    for(let i=0;i<w*h;i++) {
+      const a=x+i%w-dx,b=y+Math.floor(i/w)-dy;
+      data.fill((a*a*7+b*b*11+a*b)%175+dx,4*i,4*i+3);
+    }
+    return {data};
+  }} as CanvasRenderingContext2D;
+  const track=noseTracker(ctx,{x:150,y:130});
+  dx=13;dy=-6;
+  assert.deepEqual(track(),{dx,dy});
+});
+
+test('both eyes must change independently from the central face',()=>{
+  assert.equal(blinkCandidate([25,23,4]),true);
+  assert.equal(blinkCandidate([25,2,4]),false);
+  assert.equal(blinkCandidate([25,23,20]),false);
+  assert.equal(blinkCandidate([1,1,0]),false);
+});
 
 test('translation and exposure alone cannot count as a blink',()=>{
   const patch=(shift:number,light:number)=>Float32Array.from({length:384},(_,i)=>((i-shift)*19)%160+light);
