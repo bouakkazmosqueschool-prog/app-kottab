@@ -140,7 +140,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
     try {
       setHint('اسمح باستخدام الكاميرا وانتظر تحميل النموذج…');
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user',width:{ideal:640},height:{ideal:480} },audio:false });
+        stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user',width:{ideal:1280},height:{ideal:720} },audio:false });
         if (signal.aborted) { stream.getTracks().forEach(track => track.stop()); return; }
         stream.getVideoTracks()[0].onended = () => { if (!signal.aborted) reset('',messages.camera); };
         screen.srcObject = stream;
@@ -157,7 +157,11 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       // Keep initial permission, downloads and cold inference outside the scan ticket.
       deadline(20000,'slowCamera');
       setHint('جارٍ تحليل الصورة الأولى… ضع وجهك وسط الإطار');
-      await read();
+      const warmup=performance.now();
+      while (!await read()) {
+        if (performance.now()-warmup>14000) throw new Error('step');
+        await new Promise(resolve=>setTimeout(resolve,180));
+      }
       signal.throwIfAborted();
       let match: { name?: string; actions?: ClockAction[]; token?: string; direction?: string; saved?: boolean } = {};
       for (let attempt = 0; attempt < 2; attempt++) {

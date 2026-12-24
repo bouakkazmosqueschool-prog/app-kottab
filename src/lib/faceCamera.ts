@@ -1,4 +1,5 @@
 import { motionMeter } from './faceMotion';
+import { exposure, faceCrop } from './webcamQuality';
 import { loadPresence, presenceScore } from './passivePresence';
 import * as api from '@vladmandic/face-api';
 
@@ -46,12 +47,18 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently:true })!;
   const motion = motionMeter();
+  const original=document.createElement('canvas');
+  const full=original.getContext('2d',{willReadFrequently:true})!;
+  let previousLight:number | undefined;
+  let useLandmarks=false;
+  let ready=false;
   let last = -1;
   let anchor: number[] | undefined;
   let lastValid = 0;
   let missed = false;
 
-  return async (scanning = false, checkPresence = false) => {
+  return async (scanning = false, checkPresence = false, retryCrop = false) => {
+    if(retryCrop) useLandmarks=true;
     function guide(text: string) {
       // One missed frame may be retried before showing a name. Never reuse it.
       if (anchor) {
@@ -67,12 +74,18 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
       if (performance.now()-waiting > 3000) throw new Error('stalled');
     } while (video.readyState < 2 || !video.videoWidth || !video.videoHeight || video.currentTime === last);
     last = video.currentTime;
-    if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+    if (original.width !== video.videoWidth || original.height !== video.videoHeight) {
+      original.width = video.videoWidth;
+      original.height = video.videoHeight;
+      const ratio=Math.min(1,480/Math.min(original.width,original.height));
+      canvas.width = Math.round(original.width*ratio);
+      canvas.height = Math.round(original.height*ratio);
+      ctx.imageSmoothingQuality='high';
     }
-    ctx.drawImage(video, 0, 0);
+    // Keep motion and descriptors at the old scale. Use the same instant in HD for presence.
+    full.drawImage(video,0,0);
     try {
+      ctx.drawImage(original,0,0,canvas.width,canvas.height);
       // Detect first so low-quality or group frames never reach the descriptor network.
       const detect = async (inputSize: number, scoreThreshold: number) => {
         const results = await api.detectAllFaces(canvas, new api.TinyFaceDetectorOptions({ inputSize, scoreThreshold })).run();
@@ -103,6 +116,18 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
         if (Math.abs(other.x+other.width/2-box.x-box.width/2)>box.width*0.3 ||
             Math.abs(other.y+other.height/2-box.y-box.height/2)>box.height*0.3) throw new Error('multiple');
       }
+      if (!ready) {
+        const pixels=ctx.getImageData(box.x+box.width*0.25,box.y+box.height*0.3,
+          box.width*0.5,box.height*0.45).data;
+        const light=exposure(pixels,previousLight);
+        pixels.fill(0);
+        const first=previousLight===undefined;
+        previousLight=light.mean;
+        if(light.issue==='dark') return adjust('الوجه مظلم. أضئ وجهك من الأمام وابتعد عن النافذة خلفك');
+        if(light.issue==='bright') return adjust('الضوء قوي على الوجه. ابتعد قليلًا عن مصدر الضوء');
+        if(first || light.issue) return adjust('انتظر لحظة حتى تستقرّ إضاءة الكاميرا');
+        ready=true;
+      }
       // Use real promises between networks so a failed stage rejects instead of hanging.
       const detected = api.extendWithFaceDetection({}, detection);
       const landmarks = await new api.DetectAllFaceLandmarksTask(Promise.resolve([detected]),canvas,false).run();
@@ -116,7 +141,12 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
       const angle = yaw(face.landmarks.getLeftEye(),face.landmarks.getRightEye(),face.landmarks.getNose()[3]);
       if (!Number.isFinite(angle)) return adjust('انظر مباشرة إلى الكاميرا');
       const residual = checkPresence ? motion(ctx,box) : 0;
-      const scoreLive = checkPresence ? await presenceScore(canvas,box) : null;
+      const crop=useLandmarks ? faceCrop(box,face.landmarks.getJawOutline(),
+        [...face.landmarks.getLeftEyeBrow(),...face.landmarks.getRightEyeBrow()],canvas.width,canvas.height) : box;
+      const sx=original.width/canvas.width, sy=original.height/canvas.height;
+      const scoreLive = checkPresence ? await presenceScore(original,{
+        x:crop.x*sx,y:crop.y*sy,width:crop.width*sx,height:crop.height*sy,
+      }) : null;
       signal.throwIfAborted();
       if (missed && performance.now()-lastValid > 1000) throw new Error('lost');
       missed = false;
@@ -125,6 +155,7 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
       show({ ...frame, valid:true });
       return { sample, angle, scoreLive, residual };
     } finally {
+      full.clearRect(0,0,original.width,original.height);
       ctx.clearRect(0,0,canvas.width,canvas.height);
     }
   };
@@ -161,9 +192,9 @@ export async function passiveScan(read: Reader, hint: Hint) {
       // Allow exposure to settle once. Keep checking continuity during the adjustment.
       recaptured=true;
       frames.length=0;
-      hint('واجه الضوء وقرّب وجهك قليلًا. سنعيد التحقّق تلقائيًا');
+      hint('انظر مباشرة إلى العدسة. سنضبط إطار الوجه ونعيد التحقّق تلقائيًا');
       const settle=performance.now()+1500;
-      while (performance.now()<settle) await read(true);
+      while (performance.now()<settle) await read(true,false,true);
       continue;
     }
     hint('جارٍ التحقّق… ابقَ أمام الكاميرا');

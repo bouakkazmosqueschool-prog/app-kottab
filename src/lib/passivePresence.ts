@@ -25,6 +25,7 @@ export async function presenceScore(source: HTMLCanvasElement, box: { x:number; 
   const crop = document.createElement('canvas');
   crop.width = crop.height = side;
   const context = crop.getContext('2d', { willReadFrequently:true })!;
+  context.imageSmoothingQuality='high';
   context.drawImage(source,box.x,box.y,box.width,box.height,0,0,side,side);
   const rgb = context.getImageData(0,0,side,side).data;
   context.clearRect(0,0,side,side);
