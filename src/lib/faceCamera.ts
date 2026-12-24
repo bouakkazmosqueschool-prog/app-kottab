@@ -1,5 +1,5 @@
 import { motionMeter } from './faceMotion';
-import { recoverFrame } from './recoverFrame';
+import { faceTrack, recoverFrame } from './recoverFrame';
 import { aperture, blinkCandidate, exposure, eyePatch, faceCrop, noseTracker, patchChange, textureFloor } from './webcamQuality';
 import { loadPresence, presenceScore } from './passivePresence';
 import * as api from '@vladmandic/face-api';
@@ -49,7 +49,7 @@ export type FaceFrame = {
   valid: boolean;
 };
 
-export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint, show: (frame: FaceFrame) => void) {
+export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint, show: (frame: FaceFrame) => void, attendance:boolean) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently:true })!;
   let motion = motionMeter();
@@ -60,6 +60,8 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
   let ready=false;
   let last = -1;
   let anchor: number[] | undefined;
+  const tracking=faceTrack((a,b)=>api.euclideanDistance(a,b));
+  const started=()=>attendance ? tracking.started : !!anchor;
 
   let regions:Point[][]=[];
   let track:ReturnType<typeof noseTracker>|undefined;
@@ -69,8 +71,8 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
       if(!baseline) motion=motionMeter();
     }
     function guide(text: string) {
-      if (anchor && !scanning) throw new Error('lost');
-      if (!anchor) hint(text);
+      if (started() && !scanning) throw new Error('framing');
+      if (!started() || attendance) hint(text);
       return null;
     }
     const waiting = performance.now();
@@ -182,9 +184,12 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
       signal.throwIfAborted();
       const sample = Array.from(face.descriptor);
       if (sample.length !== 128 || !sample.every(Number.isFinite)) throw new Error('model');
-      if (anchor && api.euclideanDistance(anchor, sample) > 0.45) throw new Error('lost');
       const angle = yaw(face.landmarks.getLeftEye(),face.landmarks.getRightEye(),face.landmarks.getNose()[3]);
       if (!Number.isFinite(angle)) return adjust('انظر مباشرة إلى الكاميرا');
+      if(attendance) {
+        // The exposure/warmup read precedes the ticket. It is not identity evidence.
+        if(scanning || tracking.started) tracking.check(sample,angle);
+      } else if(anchor && api.euclideanDistance(anchor,sample)>0.45) throw new Error('changed');
       const residual = checkPresence ? motion(ctx,box) : 0;
       const crop=useLandmarks ? faceCrop(box,face.landmarks.getJawOutline(),
         [...face.landmarks.getLeftEyeBrow(),...face.landmarks.getRightEyeBrow()],canvas.width,canvas.height) : box;
@@ -193,7 +198,7 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
         x:crop.x*sx,y:crop.y*sy,width:crop.width*sx,height:crop.height*sy,
       }) : null;
       signal.throwIfAborted();
-      anchor ??= sample;
+      if(!attendance) anchor ??= sample;
       show({ ...frame, valid:true });
       const eyes=[aperture(face.landmarks.getLeftEye()),aperture(face.landmarks.getRightEye())];
       const nose=face.landmarks.getNose();
@@ -207,7 +212,7 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
     }
   }
   return async (scanning=false, checkPresence=false, retryCrop=false, baseline?:Float32Array[]) => {
-    if(!scanning || !anchor) return capture(scanning,checkPresence,retryCrop,baseline);
+    if(!scanning || !started()) return capture(scanning,checkPresence,retryCrop,baseline);
     // A replacement must be a fresh, fully verified frame. Never replay the
     // candidate eye patches or reset the identity anchor after an interruption.
     return recoverFrame(first=>capture(true,checkPresence,first && retryCrop,first ? baseline : undefined));

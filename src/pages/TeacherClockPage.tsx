@@ -27,6 +27,8 @@ const messages: Record<string,string> = {
   camera: 'تعذّر فتح الكاميرا. اسمح باستخدامها وتأكد من اتصالها.',
   multiple: 'ظهر أكثر من وجه. قف وحدك أمام الكاميرا.',
   lost: 'تغيّر الوجه أو خرج من الإطار. أعد المحاولة.',
+  framing: 'لم يعد الوجه واضحًا داخل الإطار. تأكّد من ظهور الوجه كاملًا وأعد المحاولة.',
+  changed: 'لم تتطابق صور الوجه أثناء المسح. قف وحدك أمام الكاميرا وأعد المحاولة.',
   spoof: 'لم نتمكّن من التحقّق من حضورك. اجعل الضوء أمامك وتجنّب الانعكاسات ثم أعد المسح.',
   uncertain: 'تعذّر التأكد من الهوية. حسّن الإضاءة وأعد المسح.',
   network: 'تعذّر تأكيد العملية. تحقّق من الاتصال وأعد المحاولة.',
@@ -155,7 +157,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       await model.loadModels();
       signal.throwIfAborted();
       const guide = (text: string) => { if (!signal.aborted) setHint(text); };
-      const read = model.camera(screen,signal,guide,setFrame);
+      const read = model.camera(screen,signal,guide,setFrame,!enroll);
       // Keep initial permission, downloads and cold inference outside the scan ticket.
       deadline(20000,'slowCamera');
       setHint('جارٍ تحليل الصورة الأولى… ضع وجهك وسط الإطار');
