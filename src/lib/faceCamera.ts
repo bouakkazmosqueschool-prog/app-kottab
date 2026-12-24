@@ -46,7 +46,7 @@ export type FaceFrame = {
 export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint, show: (frame: FaceFrame) => void) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently:true })!;
-  const motion = motionMeter();
+  let motion = motionMeter();
   const original=document.createElement('canvas');
   const full=original.getContext('2d',{willReadFrequently:true})!;
   let previousLight:number | undefined;
@@ -60,7 +60,10 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
   let regions:Point[][]=[];
   let track:ReturnType<typeof noseTracker>|undefined;
   return async (scanning = false, checkPresence = false, retryCrop = false, baseline?:Float32Array[]) => {
-    if(retryCrop) useLandmarks=true;
+    if(retryCrop) {
+      useLandmarks=true;
+      if(!baseline) motion=motionMeter();
+    }
     function guide(text: string) {
       // One missed frame may be retried before showing a name. Never reuse it.
       if (anchor) {
@@ -202,7 +205,7 @@ function proof(first: First, motion: Frame, last: Frame) {
     angles:[first.angle,motion.angle,last.angle] };
 }
 
-export async function passiveScan(read: Reader, hint: Hint, allowBlink:boolean) {
+export async function passiveScan(read: Reader, hint: Hint, attendance:boolean) {
   const frames: Frame[] = [];
   let recaptured = false;
   const until = performance.now()+12000;
@@ -217,13 +220,15 @@ export async function passiveScan(read: Reader, hint: Hint, allowBlink:boolean) 
       continue;
     }
     frames.push(frame);
-    if (frames.length===3 && !recaptured && performance.now()+4000<until) {
+    if (frames.length===3 && performance.now()+4000<until) {
       const scores=frames.map(f=>f.scoreLive??0);
       const weak=scores.filter(v=>v<0.1).length>=2 || Math.max(...scores)<0.35;
       const doubt=Math.min(...scores)<0.75 || scores.reduce((a,b)=>a+b,0)<2.7 ||
-        Math.min(frames[1].residual,frame.residual)<3.5;
-      if(allowBlink && doubt && Math.abs(frame.angle)<=0.15 && frame.eyes.every(v=>v>=0.14 && v<=0.6)) {
-        hint('انظر إلى العدسة وارمش بشكل طبيعي');
+        Math.min(frames[1].residual,frame.residual)<3.5 ||
+        api.euclideanDistance(frames[0].sample,frames[1].sample)<0.005 ||
+        api.euclideanDistance(frames[1].sample,frame.sample)<0.005;
+      if(attendance && doubt && Math.abs(frame.angle)<=0.15 && frame.eyes.every(v=>v>=0.14 && v<=0.6)) {
+        hint('جارٍ التحقّق من الحضور… انظر إلى الكاميرا');
         const peak=await read(true,true,weak,frame.patches);
         if(!peak) throw new Error('lost');
         if(peak.noseChange!==undefined && Math.abs(peak.angle)<=0.15) {
@@ -247,10 +252,10 @@ export async function passiveScan(read: Reader, hint: Hint, allowBlink:boolean) 
           }
         }
       }
-      if(weak) {
+      if(!recaptured && (attendance ? doubt : weak) && performance.now()+2200<until) {
         recaptured=true;
         frames.length=0;
-        hint('انظر مباشرة إلى العدسة. سنضبط إطار الوجه ونعيد التحقّق تلقائيًا');
+        hint('ابقَ أمام الكاميرا… نعيد المسح تلقائيًا');
         await read(true,false,true);
         continue;
       }
@@ -267,7 +272,7 @@ function eyeEvidence(front:Frame,closed:Frame,back:Frame) {
     eyeAngles:[front.angle,closed.angle],closedSample:closed.sample};
 }
 
-export async function headCheck(read: Reader, previous: ReturnType<typeof proof>, direction: string, hint: Hint, requireEyes=false) {
+export async function enrollmentCheck(read: Reader, previous: ReturnType<typeof proof>, direction: string, hint: Hint, requireEyes=false) {
   if (direction!=='left' && direction!=='right') throw new Error('expired');
   const sign = direction==='right' ? 1 : -1;
   const first = { residual:0, sample:previous.sample, angle:previous.angles[2], scoreLive:previous.scores[2] };

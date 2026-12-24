@@ -16,7 +16,8 @@ const messages: Record<string,string> = {
   transition: 'هذا التوقيت مسجّل بالفعل أو لا يوافق ترتيب التسجيل.',
   stalled: 'توقفت صورة الكاميرا. أغلق التطبيقات التي تستخدمها ثم أعد المحاولة.',
   slowCamera: 'تعذّرت معالجة الصورة في الوقت المحدد. أغلق التطبيقات الأخرى ثم أعد المحاولة.',
-  step: 'لم يكتمل المسح. تأكّد من الإضاءة واثبت عند كل حركة حتى تتغيّر التعليمات.',
+  step: 'لم يكتمل المسح. واجه الكاميرا في إضاءة متوازنة وأعد المحاولة.',
+  presence: 'لم نتمكّن من تأكيد حضورك. تأكّد من وضوح وجهك واضغط على إعادة المحاولة.',
   expired: 'انتهت صلاحية المسح قبل تأكيد الهوية. اضغط على إعادة المحاولة.',
   turnTimeout: 'لم يكتمل التحقّق الإضافي. أدر رأسك في الاتجاه المطلوب ثم انظر إلى الكاميرا.',
   eyes: 'لم نرَ حركة العينين بوضوح. أغمضهما لثانية ثم افتحهما عند الطلب.',
@@ -178,8 +179,9 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
           guide('جارٍ التحقّق من الحضور… ابقَ أمام الكاميرا');
           match = await request({op:'scan',token:ticket.token,...proof},signal);
           if (match.direction) {
+            if (!enroll) throw new Error('presence');
             deadline(22000,'turnTimeout');
-            const additional = await model.headCheck(read,proof,match.direction,guide,match.eyes);
+            const additional = await model.enrollmentCheck(read,proof,match.direction,guide,match.eyes);
             if ('eyes' in additional) verified=additional.sample;
             deadline(12000,'network');
             guide('جارٍ تأكيد الهوية… ابقَ أمام الكاميرا');
@@ -217,7 +219,8 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       reset('تم التسجيل بنجاح على الساعة ' + clockTime(result.recorded_at));
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : '';
-      if (!signal.aborted) reset('',messages[code === 'expired' && choice.current ? 'confirmTimeout' : code] ?? messages.network);
+      const reason=!enroll && ['eyes','turnTimeout','spoof'].includes(code) ? 'presence' : code;
+      if (!signal.aborted) reset('',messages[reason === 'expired' && choice.current ? 'confirmTimeout' : reason] ?? messages.network);
     }
   }
 
@@ -253,7 +256,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
           </div>
           {!busy && <p className="text-sm leading-6 text-ink-soft">
             {enroll ? 'اختر اسمك ووافق على حفظ مرجع الوجه ثم ابدأ المسح.' :
-              'المسح اختياري. قف وحدك وانظر إلى الكاميرا. قد يُطلب منك تحريك رأسك للتأكد. لا تُحفظ الصور ولا يُسجَّل الوقت إلا بعد اختيارك.'}
+              'المسح اختياري. قف وحدك وانظر إلى الكاميرا بشكل طبيعي. لا تُحفظ الصور ولا يُسجَّل الوقت إلا بعد اختيارك.'}
           </p>}
           {error && <p role="alert" className="rounded-xl bg-clay/10 px-4 py-3 text-center font-semibold text-clay">{error}</p>}
           <div role="status" className="text-center font-semibold text-teal">

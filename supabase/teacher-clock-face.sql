@@ -146,6 +146,8 @@ begin
 
   -- The controlled kiosk evaluates three fresh RGB crops locally. No pixels are sent.
   if op='scan' then
+    -- Attendance never issues or consumes a guided challenge. Enrollment may.
+    if ticket.phase='start' and ticket.gesture<>'passive' then return '{"error":"expired"}'; end if;
     if ticket.gesture not in ('passive','left','right','eyes_left','eyes_right') then return '{"error":"expired"}'; end if;
     if jsonb_typeof(req->'scores') is distinct from 'array' or jsonb_typeof(req->'angles') is distinct from 'array'
       then return '{"error":"invalid"}'; end if;
@@ -170,7 +172,7 @@ begin
         where jsonb_typeof(v)<>'number' or v::text::real not between 0 and 30
       ) then return '{"error":"invalid"}'; end if;
       step_up := (select min(v)<0.75 or avg(v)<0.90 from unnest(confidence) v)
-        or coalesce(req->>'recaptured','false')<>'false'
+        or (ticket.phase='enroll' and coalesce(req->>'recaptured','false')<>'false')
         or least((req->'residuals'->>0)::real,(req->'residuals'->>1)::real)<3.5;
     end if;
     if ticket.gesture<>'passive' or natural_blink then
@@ -239,6 +241,7 @@ begin
     if greatest(distance(first_frame,motion),distance(first_frame,sample),distance(motion,sample))<0.001
       then return '{"error":"stalled"}'; end if;
     if ticket.gesture='passive' and not natural_blink and (step_up or distance(first_frame,motion)<0.005 or distance(motion,sample)<0.005) then
+      if ticket.phase='start' then return '{"error":"presence"}'; end if;
       insert into face_sessions(owner_id,phase,profile,gesture,probe_hash)
         values(auth.uid(),ticket.phase,ticket.profile,(case when weak then 'eyes_' else '' end) ||
           case when random()<0.5 then 'left' else 'right' end,
