@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exposure, faceCrop } from '../src/lib/webcamQuality.ts';
+import { exposure, faceCrop, patchChange } from '../src/lib/webcamQuality.ts';
+
+test('translation and exposure alone cannot count as a blink',()=>{
+  const patch=(shift:number,light:number)=>Float32Array.from({length:384},(_,i)=>((i-shift)*19)%160+light);
+  const first=patch(0,20);
+  assert.equal(patchChange(first,patch(1,60)),0);
+  assert.ok(patchChange(first,new Float32Array(384).fill(120))>16);
+});
 
 test('webcam waits for stable exposure and detects clipped regions',()=>{
   const pixels=(light:number)=>new Uint8ClampedArray(400).fill(light);

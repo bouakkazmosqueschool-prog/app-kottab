@@ -1,6 +1,44 @@
 type Box = { x:number; y:number; width:number; height:number };
 type Point = { x:number; y:number };
 
+export function aperture(eye:Point[]) {
+  const gap=(i:number,j:number)=>Math.hypot(eye[i].x-eye[j].x,eye[i].y-eye[j].y);
+  return (gap(1,5)+gap(2,4))/(2*gap(0,3));
+}
+
+// Sample small, eye-aligned patches. Compare after compensating for brightness
+// and landmark jitter. The patches stay local to the active challenge.
+export function eyePatch(ctx:CanvasRenderingContext2D,eye:Point[]) {
+  const dx=eye[3].x-eye[0].x, dy=eye[3].y-eye[0].y;
+  const side=Math.ceil(Math.hypot(dx,dy)*2);
+  const x=Math.floor(eye[0].x+dx/2-side/2), y=Math.floor(eye[0].y+dy/2-side/2);
+  const data=ctx.getImageData(x,y,side,side).data;
+  const patch=new Float32Array(24*16);
+  for(let i=0;i<patch.length;i++) {
+    const u=(i%24-1.5)/20, v=(Math.floor(i/24)-7.5)/20;
+    const j=4*(Math.round(eye[0].y-y+u*dy+v*dx)*side+Math.round(eye[0].x-x+u*dx-v*dy));
+    patch[i]=(3*data[j]+6*data[j+1]+data[j+2])/10;
+  }
+  data.fill(0);
+  return patch;
+}
+
+export function patchChange(a:Float32Array,b:Float32Array) {
+  let best=255;
+  for(let dx=-2;dx<=2;dx++) for(let dy=-2;dy<=2;dy++) {
+    const shift=dy*24+dx;
+    let sum=0,squares=0;
+    for(let y=3;y<13;y++) for(let x=2;x<22;x++) {
+      const i=y*24+x;
+      const d=a[i]-b[i+shift];
+      sum+=d;
+      squares+=d*d;
+    }
+    best=Math.min(best,Math.sqrt(Math.max(0,squares/200-(sum/200)**2)));
+  }
+  return best;
+}
+
 // Use the jaw and brow line to remove excess background on the second capture.
 // Keep the detector crop when the landmarks would truncate the face.
 export function faceCrop(box:Box, jaw:Point[], brows:Point[], width:number, height:number):Box {

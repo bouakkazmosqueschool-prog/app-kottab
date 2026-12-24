@@ -52,7 +52,7 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     await db.exec(face);
     const revoke = () => db.query('select public.teacher_clock_revoke_face($1) as removed',[teacher]);
     const call = async (req: object) => (await db.query<{ result: {
-      token?: string; actions?: string[]; name?: string; saved?: boolean; removed?: boolean; error?: string; recorded_at?: string; direction?: string;
+      token?: string; actions?: string[]; name?: string; saved?: boolean; removed?: boolean; error?: string; recorded_at?: string; direction?: string; eyes?:boolean;
     } }>('select public.teacher_clock_face($1) as result', [JSON.stringify(req)])).rows[0].result;
     await signIn(supervisor, 'authenticated');
     await assert.rejects(call({ op: 'start' }), { code: '42501' });
@@ -135,10 +135,40 @@ test('face-only kiosk, consent, identity continuity, revocation and shared clock
     // Start a new test minute after the malformed requests and replay cases.
     await db.exec("reset role; update teacher_clock_private.attempts set window_start=now()-interval '61 seconds' where bucket='face'");
     await signIn(kiosk,'qtub_clock_kiosk');
+    async function webcam() {
+      const weak={...passive((await call({op:'start'})).token),recaptured:true,scores:[0.01,0.02,0.01]};
+      const prompt=await call(weak);
+      assert.ok(prompt.eyes && !prompt.name && !prompt.actions);
+      assert.equal((await call(weak)).error,'expired');
+      return {...weak,token:prompt.token,first:weak.sample,motion:vector(0.13),sample:vector(0.01),
+        angles:[0,prompt.direction==='left'?-0.18:0.18,0],eyes:[0.25,0.24,0.1,0.1,0.24,0.25],
+        eyeChanges:[30,32,8,9],eyeAngles:[0,0.02],closedSample:vector(0.05)};
+    }
+    assert.equal((await call({...await webcam(),eyes:undefined,scores:[1,1,1]})).error,'spoof');
+    assert.equal((await call({...await webcam(),angles:[0,0,0]})).error,'uncertain');
+    assert.equal((await call({...await webcam(),eyes:[0.25,0.24,0.25,0.24,0.25,0.24]})).error,'eyes');
+    assert.equal((await call({...await webcam(),eyeAngles:[0,0.14]})).error,'eyes');
+    assert.equal((await call({...await webcam(),eyeChanges:[2,1,1,1]})).error,'eyes');
+    assert.equal((await call({...await webcam(),eyeChanges:[20,28,20,28]})).error,'eyes');
+    assert.equal((await call({...await webcam(),closedSample:vector(0.7)})).error,'eyes');
+    const active=async()=> {
+      const proof=await webcam();
+      const result=await call(proof);
+      assert.equal(result.name,'Teacher');
+      return {op:'punch',token:result.token,action:'arrive',sample:vector(),verified:proof.sample,live:0.01};
+    };
+    assert.equal((await call({...await active(),verified:vector(0.03)})).error,'lost');
+    assert.equal((await call({...await active(),sample:vector(0.7)})).error,'lost');
+    assert.equal((await call({...await active(),sample:vector(0.01)})).error,'lost');
     for (const action of ['arrive','break_start','break_end','depart']) {
       const { token, actions } = await scan();
       assert.deepEqual(actions,action==='break_start' ? ['break_start','depart'] : [action]);
-      assert.ok((await punch(token,action)).recorded_at);
+      if(action==='arrive') {
+        const req=await active();
+        assert.ok((await call(req)).recorded_at);
+        assert.equal((await call(req)).error,'expired');
+        assert.equal((await punch(token,action)).error,'transition');
+      } else assert.ok((await punch(token,action)).recorded_at);
       assert.equal((await punch(token,action)).error,'expired');
       assert.equal((await punch((await scan()).token,action)).error,'transition');
     }

@@ -19,6 +19,7 @@ const messages: Record<string,string> = {
   step: 'لم يكتمل المسح. تأكّد من الإضاءة واثبت عند كل حركة حتى تتغيّر التعليمات.',
   expired: 'انتهت صلاحية المسح قبل تأكيد الهوية. اضغط على إعادة المحاولة.',
   turnTimeout: 'لم يكتمل التحقّق الإضافي. أدر رأسك في الاتجاه المطلوب ثم انظر إلى الكاميرا.',
+  eyes: 'لم نرَ حركة العينين بوضوح. أغمضهما لثانية ثم افتحهما عند الطلب.',
   choiceTimeout: 'لم تختر عملية في الوقت المحدّد. لم يُسجَّل أي توقيت.',
   confirmTimeout: 'تعذّر تأكيد حضورك قبل الحفظ. أعد المسح وابقَ أمام الكاميرا.',
   model: 'تعذّر تحميل ملفات التعرّف. تحقّق من الاتصال.',
@@ -163,7 +164,8 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
         await new Promise(resolve=>setTimeout(resolve,180));
       }
       signal.throwIfAborted();
-      let match: { name?: string; actions?: ClockAction[]; token?: string; direction?: string; saved?: boolean } = {};
+      let match: { name?: string; actions?: ClockAction[]; token?: string; direction?: string; saved?: boolean; eyes?:boolean } = {};
+      let verified: number[]|undefined;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           deadline(12000,'network');
@@ -175,8 +177,9 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
           guide('جارٍ التحقّق من الحضور… ابقَ أمام الكاميرا');
           match = await request({op:'scan',token:ticket.token,...proof},signal);
           if (match.direction) {
-            deadline(16000,'turnTimeout');
-            const additional = await model.headCheck(read,proof,match.direction,guide);
+            deadline(22000,'turnTimeout');
+            const additional = await model.headCheck(read,proof,match.direction,guide,match.eyes);
+            if ('eyes' in additional) verified=additional.sample;
             deadline(12000,'network');
             guide('جارٍ تأكيد الهوية… ابقَ أمام الكاميرا');
             match = await request({op:'scan',token:match.token,...additional},signal);
@@ -186,6 +189,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
           // Only retry an explicitly expired, pre-identification ticket. A new
           // ticket needs all-new frames. Never retry an action or a lost response.
           if (signal.aborted || attempt || !(cause instanceof Error) || cause.message !== 'expired') throw cause;
+          verified=undefined;
           guide('جارٍ تجديد المسح… ابقَ أمام الكاميرا');
         }
       }
@@ -207,7 +211,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       if (!final) throw new Error('lost');
       setName(''); setHint('جارٍ تسجيل التوقيت…');
       deadline(15000,'network');
-      const result = await request({op:'punch',token:match.token,action:choice.current,sample:final.sample,live:final.scoreLive},signal);
+      const result = await request({op:'punch',token:match.token,action:choice.current,sample:final.sample,live:final.scoreLive,verified},signal);
       if (!result.recorded_at) throw new Error('network');
       reset('تم التسجيل بنجاح على الساعة ' + clockTime(result.recorded_at));
     } catch (cause) {

@@ -1,5 +1,5 @@
 import { motionMeter } from './faceMotion';
-import { exposure, faceCrop } from './webcamQuality';
+import { aperture, exposure, eyePatch, faceCrop, patchChange } from './webcamQuality';
 import { loadPresence, presenceScore } from './passivePresence';
 import * as api from '@vladmandic/face-api';
 
@@ -153,7 +153,9 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
       lastValid = performance.now();
       anchor ??= sample;
       show({ ...frame, valid:true });
-      return { sample, angle, scoreLive, residual };
+      const eyes=[aperture(face.landmarks.getLeftEye()),aperture(face.landmarks.getRightEye())];
+      const patches=checkPresence ? [eyePatch(ctx,face.landmarks.getLeftEye()),eyePatch(ctx,face.landmarks.getRightEye())] : [];
+      return { sample, angle, scoreLive, residual, eyes, patches };
     } finally {
       full.clearRect(0,0,original.width,original.height);
       ctx.clearRect(0,0,canvas.width,canvas.height);
@@ -164,7 +166,8 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
 type Reader = ReturnType<typeof camera>;
 type Frame = NonNullable<Awaited<ReturnType<Reader>>>;
 
-function proof(first: Frame, motion: Frame, last: Frame) {
+type First = Omit<Frame,'eyes'|'patches'>;
+function proof(first: First, motion: Frame, last: Frame) {
   return { first:first.sample, motion:motion.sample, sample:last.sample,
     residuals:[motion.residual,last.residual],
     scores:[first.scoreLive,motion.scoreLive,last.scoreLive],
@@ -203,7 +206,7 @@ export async function passiveScan(read: Reader, hint: Hint) {
   return { ...proof(frames[0],frames[1],frames[2]), recaptured };
 }
 
-export async function headCheck(read: Reader, previous: ReturnType<typeof proof>, direction: string, hint: Hint) {
+export async function headCheck(read: Reader, previous: ReturnType<typeof proof>, direction: string, hint: Hint, requireEyes=false) {
   if (direction!=='left' && direction!=='right') throw new Error('expired');
   const sign = direction==='right' ? 1 : -1;
   const first = { residual:0, sample:previous.sample, angle:previous.angles[2], scoreLive:previous.scores[2] };
@@ -218,8 +221,41 @@ export async function headCheck(read: Reader, previous: ReturnType<typeof proof>
       hint('انظر إلى الكاميرا من جديد');
     } else if (turned && Math.abs(frame.angle-first.angle)<=0.075 && Math.abs(frame.angle)<=0.15 &&
       (turned.angle-frame.angle)*sign>=0.10) {
-      return proof(first,turned,frame);
+      const turn=proof(first,turned,frame);
+      const scores=turn.scores.map(v=>v??0);
+      if (!requireEyes && scores[2]>=0.35 && scores.reduce((a,b)=>a+b,0)>=1.05 &&
+        scores.filter(v=>v<0.10).length<2) return turn;
+      return eyeCheck(read,first,turned,frame,hint,until+6000);
     }
   }
   throw new Error('step');
+}
+
+async function eyeCheck(read:Reader,first:First,turned:Frame,front:Frame,hint:Hint,until:number) {
+  let baseline=front;
+  let closed:Frame|undefined;
+  hint('انظر إلى العدسة وافتح عينيك');
+  while(performance.now()<until) {
+    const frame=await read(true,true);
+    if(!frame || Math.abs(frame.angle-first.angle)>0.075 || Math.abs(frame.angle)>0.15 ||
+      (turned.angle-frame.angle)*Math.sign(turned.angle)<0.10) continue;
+    if(!closed) {
+      if(Math.min(...frame.eyes)>Math.min(...baseline.eyes)) baseline=frame;
+      if(!baseline.eyes.every(v=>v>=0.14 && v<=0.6)) continue;
+      hint('أغمض عينيك لثانية ثم افتحهما');
+      if(frame.eyes.every((v,i)=>v<=baseline.eyes[i]*0.94 &&
+        patchChange(baseline.patches[i],frame.patches[i])>=16) && Math.abs(frame.angle-baseline.angle)<=0.06) {
+        closed=frame;
+        hint('افتح عينيك وانظر إلى العدسة');
+      }
+    } else if(frame.eyes.every((v,i)=>v>=Math.max(baseline.eyes[i]*0.86,closed!.eyes[i]*1.045) && v<=0.6) &&
+      Math.abs(frame.angle-baseline.angle)<=0.06 && Math.abs(frame.angle-closed.angle)<=0.06) {
+      const delta=(f:Frame)=>baseline.patches.map((p,i)=>patchChange(p,f.patches[i]));
+      const change=delta(closed), restored=delta(frame);
+      if(!restored.every((v,i)=>v<=change[i]*0.75)) continue;
+      return {...proof(first,turned,frame), eyes:[...baseline.eyes,...closed.eyes,...frame.eyes],
+        eyeChanges:[...change,...restored],eyeAngles:[baseline.angle,closed.angle],closedSample:closed.sample};
+    }
+  }
+  throw new Error('eyes');
 }

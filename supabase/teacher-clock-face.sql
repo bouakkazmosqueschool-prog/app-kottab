@@ -96,6 +96,13 @@ declare
   angles real[];
   direction integer;
   step_up boolean := false;
+  weak boolean := false;
+  active_check boolean := false;
+  eyelids real[];
+  eye_angles real[];
+  changes real[];
+  closed_sample real[];
+  verified real[];
   best uuid;
   label text;
   actions text[];
@@ -138,7 +145,7 @@ begin
 
   -- The controlled kiosk evaluates three fresh RGB crops locally. No pixels are sent.
   if op='scan' then
-    if ticket.gesture not in ('passive','left','right') then return '{"error":"expired"}'; end if;
+    if ticket.gesture not in ('passive','left','right','eyes_left','eyes_right') then return '{"error":"expired"}'; end if;
     if jsonb_typeof(req->'scores') is distinct from 'array' or jsonb_typeof(req->'angles') is distinct from 'array'
       then return '{"error":"invalid"}'; end if;
     if jsonb_array_length(req->'scores')<>3 or jsonb_array_length(req->'angles')<>3
@@ -149,9 +156,10 @@ begin
     if exists(select from unnest(confidence) v where v not between 0 and 1)
       then return '{"error":"invalid"}'; end if;
     -- An isolated bad exposure can only lead to a challenge, never a passive match.
-    if (select count(*) from unnest(confidence) v where v<0.10)>=2
-      or (select max(v) from unnest(confidence) v)<0.35 then return '{"error":"spoof"}'; end if;
+    weak := (select count(*) from unnest(confidence) v where v<0.10)>=2
+      or (select max(v) from unnest(confidence) v)<0.35;
     if ticket.gesture='passive' then
+      if weak and req->'recaptured' is distinct from 'true'::jsonb then return '{"error":"spoof"}'; end if;
       if exists(select from unnest(angles) v where abs(v)>0.18) then return '{"error":"uncertain"}'; end if;
       -- A high classifier score alone cannot clear a flat, translated image.
       if jsonb_typeof(req->'residuals') is distinct from 'array' then return '{"error":"invalid"}'; end if;
@@ -163,10 +171,29 @@ begin
         or coalesce(req->>'recaptured','false')<>'false'
         or least((req->'residuals'->>0)::real,(req->'residuals'->>1)::real)<3.5;
     else
-      direction := case ticket.gesture when 'right' then 1 else -1 end;
-      -- Require a credible new frontal observation after the turn.
-      if confidence[3]<0.35 or (select avg(v) from unnest(confidence) v)<0.35
-        then return '{"error":"spoof"}'; end if;
+      direction := case when ticket.gesture in ('right','eyes_right') then 1 else -1 end;
+      active_check := ticket.gesture in ('eyes_left','eyes_right') or weak or confidence[3]<0.35
+        or (select avg(v) from unnest(confidence) v)<0.35 or req ? 'eyes';
+      if active_check then
+        -- An independent, two-part challenge is mandatory for persistently low RGB scores.
+        if jsonb_typeof(req->'eyes') is distinct from 'array'
+          or jsonb_typeof(req->'eyeChanges') is distinct from 'array'
+          or jsonb_typeof(req->'eyeAngles') is distinct from 'array'
+          or jsonb_typeof(req->'closedSample') is distinct from 'array' then return '{"error":"spoof"}'; end if;
+        if jsonb_array_length(req->'eyes')<>6 or jsonb_array_length(req->'eyeAngles')<>2
+          or jsonb_array_length(req->'eyeChanges')<>4
+          or exists(select from jsonb_array_elements((req->'eyes')||(req->'eyeAngles')||(req->'eyeChanges')) t(v)
+            where jsonb_typeof(v)<>'number') then return '{"error":"invalid"}'; end if;
+        select array_agg(v::real order by i) into eyelids from jsonb_array_elements_text(req->'eyes') with ordinality e(v,i);
+        select array_agg(v::real order by i) into eye_angles from jsonb_array_elements_text(req->'eyeAngles') with ordinality e(v,i);
+        select array_agg(v::real order by i) into changes from jsonb_array_elements_text(req->'eyeChanges') with ordinality e(v,i);
+        if exists(select from generate_series(1,2) i where eyelids[i] not between 0.14 and 0.6
+          or eyelids[i+2] not between 0 and 0.94*eyelids[i]
+          or eyelids[i+4] not between greatest(0.86*eyelids[i],1.045*eyelids[i+2]) and 0.6
+          or changes[i] not between 16 and 255 or changes[i+2] not between 0 and changes[i]*0.75
+          or abs(eye_angles[i])>0.15 or abs(eye_angles[i]-angles[3])>0.06)
+          or abs(eye_angles[1]-eye_angles[2])>0.06 then return '{"error":"eyes"}'; end if;
+      end if;
       if stamp-ticket.issued>interval '28 seconds' or ticket.probe_hash is null
         or ticket.probe_hash is distinct from digest((req->'first')::text,'sha256')
         or abs(angles[1])>0.18 or abs(angles[2])>0.65 or abs(angles[3])>0.15
@@ -174,28 +201,38 @@ begin
         or direction*(angles[2]-angles[3])<0.10 or abs(angles[3]-angles[1])>0.075
         then return '{"error":"uncertain"}'; end if;
     end if;
-  elsif jsonb_typeof(req->'live') is distinct from 'number' or (req->>'live')::real not between 0.35 and 1 then
+  elsif jsonb_typeof(req->'live') is distinct from 'number' or (req->>'live')::real not between 0 and 1
+    or (ticket.gesture<>'active' and (req->>'live')::real<0.35) then
     return '{"error":"spoof"}';
   end if;
 
-  foreach err in array (case when op='punch' then array['sample'] else array['first','motion','sample'] end) loop
+  foreach err in array (case when op='punch' and ticket.gesture='active' then array['verified','sample']
+    when op='punch' then array['sample'] when active_check then array['closedSample','first','motion','sample']
+    else array['first','motion','sample'] end) loop
     if jsonb_typeof(req->err) is distinct from 'array' or jsonb_array_length(req->err)<>128
       then return '{"error":"uncertain"}'; end if;
     select array_agg(v::real order by i) into sample from jsonb_array_elements_text(req->err) with ordinality as e(v,i);
     if exists(select from unnest(sample) v where v is null or abs(v)>2)
       or (select sum(v*v) from unnest(sample) v) not between 0.5 and 4 then return '{"error":"uncertain"}'; end if;
     if err='first' then first_frame:=sample; elsif err='motion' then motion:=sample; end if;
+    if err='closedSample' then closed_sample:=sample; elsif err='verified' then verified:=sample; end if;
   end loop;
+  if op='punch' and ticket.gesture='active' and (ticket.probe_hash is null
+    or ticket.probe_hash is distinct from digest((req->'verified')::text,'sha256')
+    or distance(verified,sample) not between 0.001 and 0.32) then return '{"error":"lost"}'; end if;
   if op='scan' then
+    if active_check and (distance(closed_sample,sample) not between 0.01 and 0.38
+      or distance(closed_sample,first_frame)>0.38) then return '{"error":"eyes"}'; end if;
     if distance(first_frame,sample)>0.38 or distance(motion,sample)>0.45 or distance(first_frame,motion)>0.45
       then return '{"error":"uncertain"}'; end if;
     if greatest(distance(first_frame,motion),distance(first_frame,sample),distance(motion,sample))<0.001
       then return '{"error":"stalled"}'; end if;
     if ticket.gesture='passive' and (step_up or distance(first_frame,motion)<0.005 or distance(motion,sample)<0.005) then
       insert into face_sessions(owner_id,phase,profile,gesture,probe_hash)
-        values(auth.uid(),ticket.phase,ticket.profile,case when random()<0.5 then 'left' else 'right' end,
+        values(auth.uid(),ticket.phase,ticket.profile,(case when weak then 'eyes_' else '' end) ||
+          case when random()<0.5 then 'left' else 'right' end,
           digest((req->'sample')::text,'sha256')) returning * into ticket;
-      return jsonb_build_object('token',ticket.token,'direction',ticket.gesture);
+      return jsonb_build_object('token',ticket.token,'direction',replace(ticket.gesture,'eyes_',''),'eyes',weak);
     end if;
     if ticket.gesture<>'passive' and least(distance(first_frame,motion),distance(motion,sample))<0.015
       then return '{"error":"uncertain"}'; end if;
@@ -233,7 +270,9 @@ begin
     into actions from days where teacher_id=best and day=(stamp at time zone 'Africa/Casablanca')::date;
   if not found then actions := array['arrive']; end if;
   select name into label from public.teacher_profiles where id=best;
-  insert into face_sessions(owner_id,phase,profile,gesture) values(auth.uid(),'confirmed',best,ticket.gesture)
+  insert into face_sessions(owner_id,phase,profile,gesture,probe_hash)
+    values(auth.uid(),'confirmed',best,case when active_check then 'active' else ticket.gesture end,
+      case when active_check then digest((req->'sample')::text,'sha256') end)
     returning * into ticket;
   return jsonb_build_object('token',ticket.token,'name',label,'actions',actions);
 end;
