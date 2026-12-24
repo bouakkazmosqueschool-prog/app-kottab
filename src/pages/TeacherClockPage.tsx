@@ -199,7 +199,7 @@ export default function TeacherClockPage({ enroll = false }: { enroll?: boolean 
       if (enroll && match.saved) return reset('تم حفظ مرجع الوجه بموافقة الأستاذ.');
       if (enroll || !match.name || !match.token) throw new Error('uncertain');
       deadline(6000,'slowCamera');
-      if (!await read()) throw new Error('lost');
+      if (!await read(true)) throw new Error('lost');
       const allowed = (Object.keys(CLOCK_ACTIONS) as ClockAction[]).filter(action =>
         match.actions === undefined || (Array.isArray(match.actions) && match.actions.includes(action)));
       if (!allowed.length) return reset('اكتمل تسجيل حضورك وانصرافك اليوم.');

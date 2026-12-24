@@ -1,4 +1,5 @@
 import { motionMeter } from './faceMotion';
+import { recoverFrame } from './recoverFrame';
 import { aperture, blinkCandidate, exposure, eyePatch, faceCrop, noseTracker, patchChange, textureFloor } from './webcamQuality';
 import { loadPresence, presenceScore } from './passivePresence';
 import * as api from '@vladmandic/face-api';
@@ -9,6 +10,7 @@ const runtime = api.tf as typeof api.tf & {
   setBackend(name: string): Promise<boolean>;
   ready(): Promise<void>;
 };
+let secondaryReady=false;
 async function initialize() {
   // Avoid compiling WebGL shaders on the first live frame (especially software GL).
   runtime.setWasmPaths('/clock-models/');
@@ -18,6 +20,10 @@ async function initialize() {
   await runtime.ready();
   await Promise.all([loadPresence(), ...[api.nets.tinyFaceDetector, api.nets.faceLandmark68Net, api.nets.faceRecognitionNet]
     .map(net => net.loadFromUri('/clock-models'))]);
+  // The normal path can start while the optional second detector downloads.
+  void api.nets.ssdMobilenetv1.loadFromUri('/clock-models').then(()=>{
+    secondaryReady=true;
+  }).catch(()=>{ secondaryReady=false; });
 }
 
 let loading: Promise<void> | undefined;
@@ -54,22 +60,17 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
   let ready=false;
   let last = -1;
   let anchor: number[] | undefined;
-  let lastValid = 0;
-  let missed = false;
 
   let regions:Point[][]=[];
   let track:ReturnType<typeof noseTracker>|undefined;
-  return async (scanning = false, checkPresence = false, retryCrop = false, baseline?:Float32Array[]) => {
+  async function capture(scanning:boolean, checkPresence:boolean, retryCrop:boolean, baseline?:Float32Array[]) {
     if(retryCrop) {
       useLandmarks=true;
       if(!baseline) motion=motionMeter();
     }
     function guide(text: string) {
-      // One missed frame may be retried before showing a name. Never reuse it.
-      if (anchor) {
-        if (!scanning || missed || performance.now()-lastValid > 800) throw new Error('lost');
-        missed = true;
-      } else hint(text);
+      if (anchor && !scanning) throw new Error('lost');
+      if (!anchor) hint(text);
       return null;
     }
     const waiting = performance.now();
@@ -122,7 +123,23 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
         return results[0];
       };
       const primary = await detect(416,0.4);
-      const detection = primary ?? await detect(320,0.4);
+      let detection = primary ?? await detect(320,0.4);
+      const inBounds=(box:NonNullable<typeof detection>['box'])=>box.x>1 && box.y>1 &&
+        box.right<canvas.width-1 && box.bottom<canvas.height-1;
+      // Use the complete frame so a second visible face cannot be cropped out.
+      if(secondaryReady && (!detection || detection.score<0.7 || !inBounds(detection.box))) {
+        const alternatives=await api.detectAllFaces(canvas,
+          new api.SsdMobilenetv1Options({minConfidence:0.5,maxResults:3})).run();
+        signal.throwIfAborted();
+        if(alternatives.length>1) throw new Error('multiple');
+        const other=alternatives[0];
+        if(other && detection) {
+          const a=detection.box,b=other.box;
+          if(Math.abs(a.x+a.width/2-b.x-b.width/2)>a.width*0.3 ||
+            Math.abs(a.y+a.height/2-b.y-b.height/2)>a.height*0.3) throw new Error('multiple');
+        }
+        if(other && other.score>=0.8 && inBounds(other.box)) detection=other;
+      }
       const frame = { width:canvas.width, height:canvas.height, box:detection?.box };
       if (!detection) {
         show({ ...frame, valid:false });
@@ -135,7 +152,7 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
       };
       if (box.width < Math.min(canvas.width,canvas.height)*0.25)
         return adjust('اقترب قليلًا من الكاميرا');
-      if (box.x <= 1 || box.y <= 1 || box.right >= canvas.width-1 || box.bottom >= canvas.height-1)
+      if (!inBounds(box))
         return adjust('ابتعد قليلًا حتى يظهر وجهك بالكامل');
       if (score < 0.7) {
         // A weak box must be independently located at the other scale.
@@ -176,9 +193,6 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
         x:crop.x*sx,y:crop.y*sy,width:crop.width*sx,height:crop.height*sy,
       }) : null;
       signal.throwIfAborted();
-      if (missed && performance.now()-lastValid > 1000) throw new Error('lost');
-      missed = false;
-      lastValid = performance.now();
       anchor ??= sample;
       show({ ...frame, valid:true });
       const eyes=[aperture(face.landmarks.getLeftEye()),aperture(face.landmarks.getRightEye())];
@@ -191,6 +205,12 @@ export function camera(video: HTMLVideoElement, signal: AbortSignal, hint: Hint,
       full.clearRect(0,0,original.width,original.height);
       ctx.clearRect(0,0,canvas.width,canvas.height);
     }
+  }
+  return async (scanning=false, checkPresence=false, retryCrop=false, baseline?:Float32Array[]) => {
+    if(!scanning || !anchor) return capture(scanning,checkPresence,retryCrop,baseline);
+    // A replacement must be a fresh, fully verified frame. Never replay the
+    // candidate eye patches or reset the identity anchor after an interruption.
+    return recoverFrame(first=>capture(true,checkPresence,first && retryCrop,first ? baseline : undefined));
   };
 }
 
