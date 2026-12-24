@@ -6,6 +6,7 @@ import { RoleRoute } from './components/layout/RoleRoute';
 import { useSettingsStore } from './store/settingsStore';
 import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
+import InvitationsPage from './pages/InvitationsPage';
 import StudentsPage from './pages/StudentsPage';
 import StudentDetailPage from './pages/StudentDetailPage';
 import PublicStudentPage from './pages/PublicStudentPage';
@@ -42,6 +43,9 @@ export default function App() {
             <Route index element={<Navigate to="/dashboard" replace />} />
             <Route path="dashboard" element={<DashboardPage />} />
             {/* قائمة الطلاب وملفّه والحضور: متاحة لكل الأدوار (تُخفى الأقسام التربوية عن المشرف المالي داخلياً) */}
+            <Route element={<RoleRoute allow={['super_admin']} />}>
+              <Route path="invitations" element={<InvitationsPage />} />
+            </Route>
             <Route path="students" element={<StudentsPage />} />
             <Route path="students/:id" element={<StudentDetailPage />} />
             <Route path="attendance" element={<AttendancePage />} />

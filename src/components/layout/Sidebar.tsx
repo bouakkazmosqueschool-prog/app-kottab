@@ -2,6 +2,7 @@ import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Users,
+  MessageCircle,
   Target,
   ClipboardCheck,
   BarChart3,
@@ -28,6 +29,7 @@ const ACADEMIC: TeacherRole[] = ['teacher', 'super_admin'];
 const NAV_ITEMS: NavItem[] = [
   { to: '/dashboard', label: 'لوحة التحكم', icon: LayoutDashboard, roles: ALL },
   { to: '/students', label: 'الطلاب', icon: Users, roles: ALL },
+  { to: '/invitations', label: 'دعوات أولياء الأمور', icon: MessageCircle, roles: ['super_admin'] },
   { to: '/attendance', label: 'الحضور والغياب', icon: CalendarCheck, roles: ALL },
   { to: '/teacher-attendance', label: 'حضور الأساتذة', icon: Clock, roles: ['super_admin', 'supervisor'] },
   { to: '/goals', label: 'الأهداف', icon: Target, roles: ACADEMIC },
