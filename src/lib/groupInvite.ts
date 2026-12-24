@@ -7,32 +7,36 @@ export function groupInvite(input: string) {
 type Recipient = { id: string; fullName: string; studentNumber: number; guardianPhone?: string; guardianWhatsApp?: string; active: boolean };
 
 export function guardianContacts(students: Recipient[]) {
-  const counts = new Map<string, number>();
+  const groups = new Map<string, { phone: string; names: string[]; active: boolean }>();
   let invalid = 0;
-  const rows = [...students].sort((a,b) => a.studentNumber - b.studentNumber).flatMap(student => {
+  for (const student of [...students].sort((a,b) => a.studentNumber - b.studentNumber)) {
     const source = student.guardianWhatsApp?.trim() || student.guardianPhone?.trim();
-    if (!source) return [];
+    if (!source) continue;
     const phone = whatsAppNumber(source);
-    if (!phone) { invalid++; return []; }
-    counts.set(phone, (counts.get(phone) ?? 0) + 1);
-    return [{ id: student.id, name: student.fullName, active: student.active, phone }];
-  });
-  const contacts = rows.map((row,i) => ({ ...row, index: i + 1, shared: counts.get(row.phone)! > 1 }));
-  return { contacts, invalid, unique: counts.size };
+    if (!phone) { invalid++; continue; }
+    const group = groups.get(phone) ?? { phone, names: [], active: false };
+    group.names.push(student.fullName.trim().replace(/\s+/g,' '));
+    group.active ||= student.active;
+    groups.set(phone, group);
+  }
+  const contacts = [...groups.values()].map((row,i) => ({ ...row, index: i + 1 }));
+  return { contacts, invalid, total: contacts.reduce((n,c) => n + c.names.length, 0) };
 }
 
-export function invitationText(name: string, link: string) {
+export function invitationText(names: string[], link: string) {
+  const title = names.length === 1 ? 'التلميذ' : names.length === 2 ? 'التلميذين' : 'التلاميذ';
+  const students = names.map(name => '*' + name + '*').join(' و');
   return [
     'السلام عليكم ورحمة الله وبركاته،',
-    'مرحبًا بكم، وليّ أمر التلميذ *' + name.trim().replace(/\s+/g,' ') + '* 🌿',
+    'مرحبًا بكم، وليّ أمر ' + title + ' ' + students + ' 🌿',
     'ندعوكم للانضمام إلى مجموعة *أولياء أمور تلاميذ كُتّاب مسجد بوعكاز القديم* على واتساب، لتصلكم إعلانات الكُتّاب ومواعيد الأنشطة.',
     'اضغطوا هنا للانضمام إلى المجموعة\n' + link,
     'بارك الله فيكم.\n*إدارة كُتّاب مسجد بوعكاز القديم*',
   ].join('\n\n');
 }
 
-export function chatUrl(phone: string, name: string, link: string) {
+export function chatUrl(phone: string, names: string[], link: string) {
   const invite = groupInvite(link);
-  return invite && /^[1-9]\d{7,14}$/.test(phone) && name.trim()
-    ? 'https://wa.me/' + phone + '?text=' + encodeURIComponent(invitationText(name,invite)) : '';
+  return invite && /^[1-9]\d{7,14}$/.test(phone) && names.length && names.every(n => n.trim())
+    ? 'https://wa.me/' + phone + '?text=' + encodeURIComponent(invitationText(names,invite)) : '';
 }

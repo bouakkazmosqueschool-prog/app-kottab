@@ -9,7 +9,7 @@ import { supabase } from '../lib/supabaseClient';
 const progressKey = 'kottab.invites.lastRow';
 export default function InvitationsPage() {
   const students = useStudentsStore(s => s.students);
-  const { contacts, invalid, unique } = useMemo(() => guardianContacts(students), [students]);
+  const { contacts, invalid, total } = useMemo(() => guardianContacts(students), [students]);
   const [link, setLink] = useState('');
   const [search, setSearch] = useState('');
   const [opened, setOpened] = useState(new Set<string>());
@@ -25,8 +25,8 @@ export default function InvitationsPage() {
   }, []);
   const invite = groupInvite(link);
   const query = search.trim().replace(/[\s+]/g, '');
-  const visible = contacts.filter(c => (!pending || !opened.has(c.id)) &&
-    (c.name.replace(/\s/g, '').includes(query) || String(c.index) === query ||
+  const visible = contacts.filter(c => (!pending || !opened.has(c.phone)) &&
+    (c.names.join("").replace(/\s/g, '').includes(query) || String(c.index) === query ||
       c.phone.includes(query) || ('0' + c.phone.slice(3)).includes(query)));
   return <div className="flex flex-col gap-5">
     <SectionHeader title="دعوات أولياء الأمور" subtitle="إرسال رابط الانضمام إلى مجموعة الكُتّاب عبر واتساب" />
@@ -42,7 +42,7 @@ export default function InvitationsPage() {
     </Card>
     <Card className="p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-3 mb-3">
-        <h2 className="font-bold">{contacts.length} تلميذًا · {unique} رقمًا مختلفًا</h2>
+        <h2 className="font-bold">{total} تلميذًا · {contacts.length} رقمًا مختلفًا</h2>
         {last > 0 && <span role="status" className="font-bold text-bordeaux">آخر سطر فتحته على هذا الجهاز: {last}</span>}
       </div>
       <div className="flex flex-wrap items-center gap-3 pb-3">
@@ -52,27 +52,27 @@ export default function InvitationsPage() {
       {invalid > 0 && <p role="alert">أرقام تحتاج مراجعة قبل الإرسال: {invalid}</p>}
       {!visible.length && <p className="py-5 text-ink-soft">لا توجد أرقام مطابقة.</p>}
       <ol className="divide-y divide-current/10">{visible.map(c =>
-        <li key={c.id} className={last===c.index ? 'bg-gold/10 py-3' : 'py-3'}>
+        <li key={c.phone} className={last===c.index ? 'bg-gold/10 py-3' : 'py-3'}>
           <div className="flex items-center gap-2 sm:gap-4">
             <span className="text-center w-8 font-bold text-bordeaux tabular-nums">{c.index}</span>
-            <div className="flex-1 min-w-0"><p className="font-semibold">{c.name}</p>
+            <div className="flex-1 min-w-0"><p className="font-semibold">{c.names.join('، ')}</p>
               <bdi dir="ltr" className="text-sm text-ink-soft">+{c.phone}</bdi>
-              {c.shared && <span className="text-xs mx-2 text-bordeaux">رقم مشترك</span>}
+              {c.names.length > 1 && <span className="text-xs mx-2 text-bordeaux">رقم مشترك</span>}
               {!c.active && <span className="text-xs mx-2">غير نشيط</span>}
             </div>
-            <Button size="sm" className="shrink-0" disabled={!invite || !c.name.trim()} variant={opened.has(c.id)?'secondary':'primary'}
+            <Button size="sm" className="shrink-0" disabled={!invite || c.names.some(n => !n.trim())} variant={opened.has(c.phone)?'secondary':'primary'}
               icon={<Send size={15}/>} onClick={()=>{
-                const url = chatUrl(c.phone, c.name, invite);
+                const url = chatUrl(c.phone, c.names, invite);
                 if (!url) return;
                 window.open(url, '_blank', 'noopener,noreferrer');
-                setOpened(prev=>new Set(prev).add(c.id));
+                setOpened(prev=>new Set(prev).add(c.phone));
                 setLast(c.index);
                 localStorage.setItem(progressKey,String(c.index));
-              }}>{opened.has(c.id)?'فتح مجددًا':'إرسال دعوة'}</Button>
+              }}>{opened.has(c.phone)?'فتح مجددًا':'إرسال دعوة'}</Button>
           </div>
           <details className="mt-1 ms-10 text-sm">
             <summary className="cursor-pointer text-ink-soft">معاينة الرسالة</summary>
-            <p className="mt-2 rounded-xl bg-gold/10 p-4 leading-7 whitespace-pre-line break-words">{invitationText(c.name,invite || 'رابط المجموعة')}</p>
+            <p className="mt-2 rounded-xl bg-gold/10 p-4 leading-7 whitespace-pre-line break-words">{invitationText(c.names,invite || 'رابط المجموعة')}</p>
           </details>
         </li>)}</ol>
     </Card>
